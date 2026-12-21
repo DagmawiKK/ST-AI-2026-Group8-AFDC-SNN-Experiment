@@ -1,110 +1,70 @@
-# Derivative-Free Calibration of Spiking Neural Network Thresholds and Leak
+# AFDC: Adaptive Feasibility-Driven Calibration of Spiking Neural Network Thresholds and Leak
 
-Accuracy-floored differential calibration (AFDC) tunes the firing threshold and membrane leak of a frozen, directly trained spiking network. Weights stay fixed. A candidate is kept only when validation accuracy stays within 1 percentage point of the checkpoint, and feasible candidates are ranked by spike count.
+Adaptive Feasibility-Driven Calibration (AFDC) is a derivative-free, post-training calibration engine that jointly tunes each spiking layer's firing threshold ($\vartheta_\ell$) and membrane retention factor ($\beta_\ell$) while keeping all trained synaptic weights frozen. AFDC minimizes internal synaptic operations (SOPs) under three explicit constraints: a fixed one-percentage-point validation accuracy drop floor, an exponentially decaying tolerance on SOP budget excess, and a pre-scoring layer-wise firing-rate homeostasis screen in $[0.02, 0.35]$.
 
-The search, the leaky integrate-and-fire network, the baselines, and the Wilcoxon/Holm tests are written in NumPy. No metaheuristic library is used. Every number in Section 4 is read from the saved run logs.
+- **Full Paper (Springer Nature):** [`docs/AFDC_Full_Paper_SpringerNature.pdf`](docs/AFDC_Full_Paper_SpringerNature.pdf)
+- **Editable Overleaf Bundle:** [`docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip`](docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip)
 
-## Results
+## Summary of Main Results
 
-N-MNIST is a fully connected network with two hidden layers (64 and 32) and six calibrated parameters. DVS128 Gesture is a six-layer convolutional network, 348,427 neurons, with one shared threshold and one shared leak per layer (twelve parameters). Both searches use 30 seeds and 620 validation evaluations per seed. The accuracy floor held on every seed.
+All stochastic methods share one frozen checkpoint, fixed stratified splits, and an identical 620-slot forward-simulation budget per seed (30 seeds on N-MNIST; 15 seeds on Fashion-MNIST and DVS128 Gesture). **Both** counts the same seeds meeting all three validation constraints and the separate one-percentage-point held-out test accuracy floor.
 
-N-MNIST, spikes per sample (mean ± SD over 30 seeds):
+| Dataset | Seeds | Checkpoint Test Acc. (%) | AFDC Test Acc. (%) | Internal Test SOP Saving (%) | Val Feasible | Test Floor | Both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| N-MNIST | 30 | 95.03 | 94.35 ± 0.15 | 27.57 ± 1.54 | 28/30 | 28/30 | 28/30 |
+| Fashion-MNIST | 15 | 88.31 | 85.92 ± 0.33 | 25.29 ± 1.81 | 8/15 | 0/15 | 0/15 |
+| DVS128 Gesture | 15 | 77.65 | 76.34 ± 1.86 | 17.80 ± 2.65 | 4/15 | 6/15 | 1/15 |
 
-| Method | Validation spikes | Test spikes | Test accuracy |
-| --- | ---: | ---: | ---: |
-| Checkpoint | 247.08 | 247.19 | 95.03% |
-| AFDC (joint threshold and leak) | 167.01 ± 6.38 | 167.18 ± 6.38 | 94.44% ± 0.18 |
-| Constrained PSO | 170.45 ± 5.85 | 170.62 ± 5.83 | 94.48% ± 0.15 |
-| Constrained GA | 181.28 ± 5.06 | 181.55 ± 5.07 | 94.47% ± 0.15 |
-| Uniform random | 182.31 ± 6.76 | 182.34 ± 6.82 | 94.69% ± 0.22 |
-| Local Gaussian (1+1) | 167.97 ± 7.25 | 168.11 ± 7.15 | 94.41% ± 0.16 |
+- **Joint $(\vartheta, \beta)$ vs. threshold-only search:** Allowing membrane retention to vary reduced mean validation SOPs relative to threshold-only calibration by **3.35%** on N-MNIST (28/30 wins, Holm $p < 0.0001$) and **5.73%** on DVS128 Gesture (14/15 wins, Holm $p = 0.0033$); on static Fashion-MNIST the 1.01% difference was not statistically significant ($p = 0.4441$).
+- **Baseline comparison:** Under the shared 620-slot budget, AFDC did not show a statistically significant validation SOP advantage over standard DE or PSO on any dataset, and constrained BO achieved lower validation SOPs on N-MNIST (while returning zero feasible solutions on DVS128 Gesture).
+- **Scope of savings:** Energy proxies assume $0.9\text{ pJ/SOP}$ at 45 nm CMOS and are analytical counts, not measured hardware energy or latency. Including N-MNIST's fixed input projection (53,834.86 SOPs/example) reduces the 27.57% internal saving to 2.43% of total counted SOPs.
 
-On N-MNIST, AFDC cuts validation spikes by 32.41% versus the checkpoint. Paired Wilcoxon tests, Holm-adjusted within the baseline family: checkpoint p < 0.001, PSO p = 0.062, GA p < 0.001, uniform random p < 0.001, local Gaussian p = 0.886. 29 of 30 seeds stay within 1 percentage point of the checkpoint test accuracy. Spike-driven hidden-to-output synaptic operations fall 26.53%. Total synaptic operations fall 2.31%, because the input-to-hidden fan-out is fixed by the frozen frames.
+## Repository Layout
 
-DVS128 Gesture, spikes per sample. The checkpoint test accuracy is 205/264 (77.65%). Firing rate on the test set is 14.22% at the checkpoint and 11.32% after AFDC.
+- `src/afdc_optimizer.py` — From-scratch NumPy AFDC engine, Deb feasibility rules, and derivative-free baselines (Standard DE, PSO, Constrained BO, and ablations)
+- `src/snn_eval.py` — Frozen forward SNN models, exact pre-scoring batch-wise firing-rate screen, and SOP counters
+- `src/run_benchmark.py` — Resumable benchmark runner with dataset/checkpoint/code protocol hashing and surrogate-gradient threshold comparator
+- `src/benchmark_report.py` — Paired Wilcoxon signed-rank tests, Holm–Bonferroni corrections, and summary tables
+- `src/plot_results.py` — Publication vector figure generator (`figures/pareto_fronts.pdf`, `figures/ablation_comparison.pdf`, `figures/convergence.pdf`)
+- `src/statsutil.py` — Exact Wilcoxon signed-rank and Holm step-down statistical utilities
+- `tests/` — Unit tests for the optimizer, firing-rate screen, statistical reporter, and resumable runner
+- `notebooks/` — Kaggle/GPU benchmark notebooks (`benchmark_dvs128.ipynb`, `benchmark_fmnist_and_nmnist.ipynb`)
 
-| Method | Validation spikes | Test spikes | Test accuracy |
-| --- | ---: | ---: | ---: |
-| Checkpoint | 492855.58 | 495530.89 | 77.65% |
-| AFDC | 389879.44 ± 18188.98 | 394477.54 ± 17305.38 | 76.43% ± 2.15 |
-| Constrained PSO | 392852.68 ± 16181.57 | 397433.62 ± 15583.26 | 75.59% ± 1.63 |
-| Constrained GA | 415734.90 ± 12555.42 | 419887.26 ± 12377.22 | 76.41% ± 1.66 |
-| Uniform random | 465368.73 ± 33157.08 | 469116.99 ± 32293.31 | 76.16% ± 2.43 |
-| Local Gaussian (1+1) | 403728.72 ± 15032.25 | 407980.23 ± 14393.17 | 76.60% ± 1.56 |
+## Quick Verification & Analysis
 
-On DVS128, AFDC cuts validation spikes by 20.89% versus the checkpoint (p < 0.001). It separates from GA, uniform random, and local Gaussian (Holm p < 0.001, p < 0.001, and p = 0.004). It does not separate from constrained PSO (Holm p = 0.324). The floor is 97/110. 15 of 30 seeds stay within 1 percentage point of the checkpoint test accuracy, and 25 of 30 stay within 2 points. Uniform random keeps the checkpoint validation spike total on 11 of 30 seeds.
-
-Joint threshold-and-leak search beats threshold-only and leak-only calibration on both datasets (Holm p < 0.001). On N-MNIST, removing scale decay, anchor repair, or layer-paired crossover does not separate from full AFDC.
-
-On the same convolutional checkpoint, one additional DVS run keeps the AFDC update and adds probe seeding and midpoint retries inside the same 620 evaluations. Mean validation spike reduction is 11.37% at evaluation 48 and 21.67% at evaluation 620, against 9.14% and 20.89% for the logged AFDC curves. The full-budget paired test is p = 0.510, with 15 seeds lower and 15 higher. The validation floor held on all 30 seeds. That log is `results/conv_dvs/combined_afdc.json`.
-
-The full write-up is `docs/Proposed_Solution_and_Experimentation_Sections_3_4.pdf`. `docs/Overleaf_Sections_3_4_Submission.zip` is the Overleaf upload. The public archive of the source, configuration, checkpoints, split indices, and saved logs is https://github.com/fevenissayas/ST-AI-2026-Group8-AFDC-SNN-Experiment.
-
-## Layout
-
-```
-src/                 AFDC, probe-seeded search, PSO, GA, random search, local search, LIF, stats
-tests/               unit tests, including the Section 3 numerical walkthrough
-checkpoints/         frozen fully connected N-MNIST and DVS128 checkpoints
-models/              epoch-60 convolutional DVS checkpoint and its training log
-notebooks/dvs_train.ipynb
-                     Kaggle notebook for the seven-method convolutional search
-notebooks/dvs_combined_afdc.ipynb
-                     Kaggle notebook for the probe-seeded DVS comparison
-results/nmnist/      30-seed logs for the N-MNIST experiment in Section 4
-results/conv_dvs/    convolutional DVS logs, including combined_afdc.json
-results/dvs/         fully connected DVS logs; Section 4 does not read them
-figures/             boxplots and ablations (pdf, svg, png)
-data/processed/      split indices, labels, and encoding metadata
-run_benchmark.py     prepare | train | search | all, for the fully connected nets
-docs/                Sections 3 and 4 (PDF, TeX, and the Overleaf zip)
-```
-
-`notebooks/dvs_train.ipynb` produced `results/conv_dvs/conv_dvs_search.json`. It does not train. It loads `models/conv_dvs.pt` and runs the seven-method calibration. `notebooks/dvs_combined_afdc.ipynb` produced `results/conv_dvs/combined_afdc.json` on that same checkpoint. The frame zip for both notebooks is `data/dvs_processed_for_colab.zip`, which is not committed.
-
-## Setup
-
-Python 3.12. The N-MNIST search is NumPy. The convolutional checkpoint and `tests/test_torch_conv.py` need PyTorch.
+Run from the repository root (Python 3.12; install a CUDA-compatible PyTorch/torchvision build on GPU machines):
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-## Check the saved experiment
-
-These commands do not need the raw datasets. The frame tensors are not in git. The N-MNIST logs, the convolutional DVS log, the checkpoints, the split indices, and the figures are.
-
-```bash
+python3 -m pip install -r requirements.txt
 python3 -m unittest discover -s tests -v
+python3 src/benchmark_report.py --results-dir results/benchmark
+python3 src/plot_results.py --results-dir results/benchmark --fig-dir figures
 ```
 
-The experiments section in `docs/` is the current paper.
+## Re-Running the Full Benchmark Suite
 
-## Rerun the fully connected search
+### 1. Prepare Datasets & Checkpoints
 
-Put the official archives in `data/` and leave the DVS128 archives compressed. The loader reads them from the tar.gz. Expected MD5 checksums are in `run_benchmark.py`:
+- **N-MNIST:** 54,001 fit / 5,999 validation / 10,000 test (`10 x 30 ms`, `17 x 17 x 2` binary occupancy).
+- **Fashion-MNIST:** 54,000 fit / 1,000 validation (100 per class) / 10,000 test. Place weights at `models/fashion_snn.pt` (or pass `--train-fashion` once during verification to train and save the frozen 8-epoch checkpoint).
+- **DVS128 Gesture:** 967 fit / 110 validation / 264 test (`10 x 600 ms`, `64 x 64 x 2` binary occupancy), using `models/conv_dvs.pt`.
 
-```
-nmnist_train.zip   20959b8e626244a1b502305a9e6e2031
-nmnist_test.zip    69ca8762b2fe404d9b9bad1103e97832
-dvs_train.tar.gz   3a8f0d4120a166bac7591f77409cb105
-dvs_test.tar.gz    56070e45dadaa85fff82e0fbfbc06de5
-```
+For preprocessed event datasets, supply all six arrays (`train_frames.npy`, `train_labels.npy`, `train_idx.npy`, `val_idx.npy`, `test_frames.npy`, `test_labels.npy`) prefixed by `nmnist_` or `dvs_`.
 
-N-MNIST is the saccade-converted dataset of Orchard et al. (Frontiers in Neuroscience, 2015). DVS128 Gesture is the IBM event-camera gesture set of Amir et al. (CVPR 2017).
+### 2. Verify and Run
 
 ```bash
-python3 run_benchmark.py prepare nmnist
-python3 run_benchmark.py train nmnist
-python3 run_benchmark.py search nmnist
+python3 src/run_benchmark.py nmnist --verify
+python3 src/run_benchmark.py fmnist --verify   # add --train-fashion on first setup if checkpoint is missing
+python3 src/run_benchmark.py dvs128 --verify
+
+python3 src/run_benchmark.py nmnist
+python3 src/run_benchmark.py fmnist
+python3 src/run_benchmark.py dvs128
 ```
 
-`search` skips a seed whose log already has 620 evaluations and a held floor. Training uses seed 2026 and does not read the validation split. The test split is read only after a search returns.
+Verification checks cached vs. uncached validation counts (expect 5,691/5,999 on N-MNIST, 888/1,000 on Fashion-MNIST, and 98/110 on DVS128 Gesture). Runs are checkpointed after each method/seed pair and guarded by a protocol hash (`5fbb807129cb` on N-MNIST, `b49e4e269e0b` on Fashion-MNIST, `d40fd8787dd0` on DVS128 Gesture).
 
-The convolutional DVS calibration is the Kaggle notebook, not `run_benchmark.py`. On one Tesla T4 it takes about 7.1 hours (about 122 seconds per seed).
-
-## Not in this repository
-
-The raw archives are about 6 GB, and the binned frame tensors are about 500 MB. GitHub rejects files over 100 MB, so both stay local. Course handouts and third-party papers in the working folder are gitignored for the same reason.
+For Kaggle GPU execution, attach the unpacked repository and six-file event datasets and run [`notebooks/benchmark_fmnist_and_nmnist.ipynb`](notebooks/benchmark_fmnist_and_nmnist.ipynb) or [`notebooks/benchmark_dvs128.ipynb`](notebooks/benchmark_dvs128.ipynb).
