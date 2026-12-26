@@ -1,6 +1,6 @@
 """Event readers, fixed-grid encoders and splits. Builds the benchmark data from the official raw files:
 
-    python3 src/data.py {nmnist,shd,dvs128} --raw FOLDER --output data/processed
+    python3 src/data.py {nmnist,dvs128} --raw FOLDER --output data/processed
 """
 
 from __future__ import annotations
@@ -28,10 +28,6 @@ DVS_BINS = 10
 # sit near chance for a nearest-centroid readout.
 DVS_POOL = 2
 DVS_SIZE = 128
-SHD_BINS = 16
-SHD_CHANNELS = 140
-SHD_VAL_SPEAKERS = (6, 7, 8)
-SHD_TEST_SPEAKERS = (4, 5)
 DVS_VAL_PEOPLE = (1, 4, 15, 18)
 SPLIT_SEED = 2026
 VAL_FRACTION = 0.10
@@ -189,32 +185,6 @@ def _save_counts(path: Path, counts, labels, parts):
     np.savez_compressed(partial_file, counts=np.minimum(np.array(counts), 255).astype(np.uint8),
                         y=np.array(labels, dtype=np.int64), part=np.array(parts))
     partial_file.replace(path)
-
-
-def prepare_shd(root: Path, processed: Path):
-    """Spiking Heidelberg Digits (needs h5py): 16 equal time bins per clip, 700 / 5 = 140 channels.
-
-    Splits never share a speaker: 6, 7 and 8 are held out of the official
-    training file for validation; the test split is speakers 4 and 5, who
-    appear only in the official test file.
-    """
-    import h5py
-
-    counts, labels, parts = [], [], []
-    for split in ("train", "test"):
-        with h5py.File(next(root.rglob(f"shd_{split}.h5"))) as data:
-            speakers = data["extra/speaker"][:]
-            times, units = data["spikes/times"][:], data["spikes/units"][:]
-            for i, (speaker, label) in enumerate(zip(speakers, data["labels"][:])):
-                if split == "test" and speaker not in SHD_TEST_SPEAKERS:
-                    continue
-                t = times[i]
-                bins = np.minimum((t * SHD_BINS / t.max()).astype(int), SHD_BINS - 1)
-                cells = np.bincount(bins * SHD_CHANNELS + units[i] // 5, minlength=SHD_BINS * SHD_CHANNELS)
-                counts.append(cells.reshape(SHD_BINS, SHD_CHANNELS))
-                labels.append(label)
-                parts.append("test" if split == "test" else "val" if speaker in SHD_VAL_SPEAKERS else "fit")
-    _save_counts(processed / "shd.npz", counts, labels, parts)
 
 
 def read_aedat(content: bytes):
@@ -496,11 +466,11 @@ def prepare_dvs_archives(train_tar: Path, test_tar: Path, processed: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("dataset", choices=("nmnist", "shd", "dvs128"))
+    parser.add_argument("dataset", choices=("nmnist", "dvs128"))
     parser.add_argument("--raw", type=Path, default=Path("data"), help="Folder that holds the official files, at any depth")
     parser.add_argument("--output", type=Path, default=Path("data/processed"))
     args = parser.parse_args()
-    build = {"nmnist": prepare_nmnist, "shd": prepare_shd, "dvs128": prepare_dvs128}[args.dataset]
+    build = {"nmnist": prepare_nmnist, "dvs128": prepare_dvs128}[args.dataset]
     build(args.raw, args.output)
     print(f"{args.dataset}: built from the official files in {args.output}")
 

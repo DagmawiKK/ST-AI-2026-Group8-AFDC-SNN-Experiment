@@ -13,7 +13,7 @@ from snn_eval import NMNIST, digest_tensors, make_benchmark
 from train_networks import RECIPES, get_benchmark, restore, train_network
 
 CPU = torch.device("cpu")
-SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "shd": ((16, 140), 20), "dvs128": ((10, 8192), 11)}
+SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "dvs128": ((10, 8192), 11)}
 
 
 def random_splits(name, clips=12):
@@ -47,15 +47,15 @@ class TestTrainNetworks(unittest.TestCase):
         def train(name, fit, seed, device):
             trained.append(seed)
             sizes = (578, 64, 32, 10)
-            drive = -1.0 if seed == 1203 else 0.25  # silent, or every neuron fires once in ten steps
+            drive = -1.0 if seed == 1200 else 0.25  # silent, or every neuron fires once in ten steps
             state = {f"w{i + 1}": np.zeros(sizes[i:i + 2]) for i in range(3)}
             return NMNIST({**state, **{f"b{i + 1}": np.full(sizes[i + 1], drive) for i in range(3)}})
 
         with tempfile.TemporaryDirectory() as folder, patch("train_networks.train_network", side_effect=train):
-            first, seed = get_benchmark("nmnist", splits, 3, Path(folder), CPU)
-            again, same = get_benchmark("nmnist", splits, 3, Path(folder), CPU)
-        self.assertEqual((seed, same), (2203, 2203))
-        self.assertEqual(trained, [1203, 2203])
+            first, seed = get_benchmark("nmnist", splits, 1200, Path(folder), CPU)
+            again, same = get_benchmark("nmnist", splits, 1200, Path(folder), CPU)
+        self.assertEqual((seed, same), (2200, 2200))
+        self.assertEqual(trained, [1200, 2200])
         self.assertEqual(first.evaluate(first.theta, first.beta), again.evaluate(again.theta, again.beta))
 
 

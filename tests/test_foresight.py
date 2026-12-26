@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from feasibility_step import _least_squares
 from foresight import (
-    Foresight, ForesightSearch, run_afdc, run_de_foresight, run_pso_foresight, run_random_foresight,
+    Foresight, ForesightSearch, run_afdc, run_pso_foresight, run_random_foresight,
 )
 
 CFG = AFDCConfig(n_agents=8, n_generations=4)
@@ -91,18 +91,21 @@ class TestForesight(unittest.TestCase):
         search.scores = [(1, floor, 90.0, []), (1, floor + 5, 80.0, []), (1, floor - 1, 10.0, []), (1, floor - 9, 5.0, []), None]
         self.assertEqual([search.survivor(0, 1), search.survivor(0, 2), search.survivor(3, 2), search.survivor(2, 0)], [1, 0, 2, 0])
         self.assertEqual([search.survivor(3, 4), search.survivor(4, 3), search.survivor(0, 0)], [3, 3, 0])
+        search.penalty = True  # the penalty trades one missing answer for much less energy
+        self.assertEqual([search.survivor(0, 1), search.survivor(0, 2), search.survivor(3, 4)], [1, 2, 3])
 
     def test_every_version_spends_exactly_its_tries_and_returns_an_allowed_answer(self):
-        for run in (run_afdc, run_de_foresight, run_pso_foresight, run_random_foresight):
-            with self.subTest(run.__name__):
+        versions = [(run, {}) for run in (run_afdc, run_pso_foresight, run_random_foresight)]
+        for run, changes in versions + [(run_afdc, dict(paired=False)), (run_afdc, dict(penalty=True))]:
+            with self.subTest(run.__name__, **changes):
                 land = Landscape()
-                result = run(land, DIM, CLIPS, np.random.default_rng(0), CFG, **land.options())
+                result = run(land, DIM, CLIPS, np.random.default_rng(0), CFG, **changes, **land.options())
                 self.assertEqual((len(land.settings), result.n_evals, len(result.curve_sop)), (40, 40, 40))
                 self.assertTrue(result.acc_floor_held and result.hom_held)
                 self.assertLess(result.sop, land.layer_sop([0.5] * DIM).sum())
                 self.assertTrue(all((z >= 0).all() and (z <= 1).all() for z in land.settings))
                 again = Landscape()
-                run(again, DIM, CLIPS, np.random.default_rng(0), CFG, **again.options())
+                run(again, DIM, CLIPS, np.random.default_rng(0), CFG, **changes, **again.options())
                 np.testing.assert_array_equal(land.settings, again.settings)
 
     def test_thresholds_only_never_moves_a_leak(self):

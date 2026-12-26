@@ -4,16 +4,18 @@ Every agent forms the children that mutation and layer-paired crossover give it 
 tries so far measured is enough to forecast how each child would do, so one network run is spent on the best forecast
 only. No gradient, no weight change and no extra network run is involved.
 
-The same foresight can choose among moves made by DE/rand/1, by PSO or at random. Those versions are the controls that
-show what the evolution contributes and what the foresight contributes.
+The same foresight can choose among moves made by PSO or at random. Those versions are the controls that show what the
+evolution contributes and what the foresight contributes.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from afdc_optimizer import (
-    AFDCConfig, _make_result, _norm_cdf, _ScreenedSearch, epsilon_schedule, floor_correct_count, scale_factor, sop_excess,
+    AFDCConfig, _make_result, _norm_cdf, _penalty_score, _ScreenedSearch, epsilon_schedule, floor_correct_count,
+    scale_factor, sop_excess,
 )
 from feasibility_step import NEAREST, _least_squares
 
@@ -67,7 +69,8 @@ class Foresight:
                 gram, cross = gram - np.outer(row, row), cross - np.outer(row, self.votes[leave_out])
             weights = (np.linalg.pinv(gram, hermitian=True) @ cross).astype(np.float32)
             votes = (_basis(z).astype(np.float32) @ weights).reshape(len(z), len(self.labels), -1)
-            columns.append((votes.argmax(axis=2) == self.labels).sum(axis=1).astype(float))
+            answers = torch.from_numpy(votes).argmax(dim=2).numpy()  # same as NumPy's argmax, several times faster
+            columns.append((answers == self.labels).sum(axis=1).astype(float))
         if "count" in self.memories:
             keep = [i for i in range(len(self.z)) if i != leave_out]
             x = np.array(self.z)[keep] - near
@@ -82,8 +85,9 @@ class Foresight:
 class ForesightSearch:
     """One search: scores tries, keeps the best allowed one and lets the forecast decide which candidate is tried next."""
 
-    def __init__(self, evaluate, dim, n_val, rng, cfg, response, labels, memories=MEMORIES, tune_beta=True):
-        self.cfg, self.n, self.n_val, self.response, self.tune_beta = cfg, cfg.n_agents, n_val, response, tune_beta
+    def __init__(self, evaluate, dim, n_val, rng, cfg, response, labels, memories=MEMORIES, tune_beta=True, penalty=False):
+        self.cfg, self.n, self.n_val, self.response = cfg, cfg.n_agents, n_val, response
+        self.tune_beta, self.penalty = tune_beta, penalty
         self.screen = _ScreenedSearch(evaluate, n_val, cfg)
         self.foresight = Foresight(labels, memories)
         self.z, self.scores, self.misses, self.best = [], [], None, 0
@@ -122,30 +126,41 @@ class ForesightSearch:
         trust = (1 / variance) / (1 / variance).sum()
         spread = max(float(((last - bias) @ trust).std(ddof=1)), 1.0)
 
-        raw = memory.right_answers(candidates, self.z[self.best])
-        correct = (raw - bias) @ trust
         sop, rates = memory.limits(candidates)
         start_sop = self.scores[0][2]
         in_band = ((rates >= cfg.r_min) & (rates <= cfg.r_max)).all(axis=1)
         saving = np.maximum(self.scores[self.best][2] / start_sop - sop / start_sop, 0.0)
-        gain = saving * in_band * _norm_cdf((correct - self.floor + 0.5) / spread)
+        hopeful = np.flatnonzero(saving * in_band)  # nothing else can have a gain, so nothing else needs a forecast
+        gain = np.zeros(1)
+        if len(hopeful):
+            raw = memory.right_answers(candidates[hopeful], self.z[self.best])
+            gain = saving[hopeful] * _norm_cdf(((raw - bias) @ trust - self.floor + 0.5) / spread)
         if gain.max() > 0:
-            pick = int(np.argmax(gain))
+            pick, forecast = hopeful[np.argmax(gain)], raw[np.argmax(gain)]
         else:  # nothing cheaper is in sight: Deb's rules on the forecasts
+            raw = memory.right_answers(candidates, self.z[self.best])
+            correct = (raw - bias) @ trust
             violation = (10 * np.maximum(0, self.floor - correct) / self.n_val
                          + np.maximum(0, cfg.r_min - rates).sum(axis=1) + np.maximum(0, rates - cfg.r_max).sum(axis=1))
-            pick = int(np.argmin(np.where(violation <= 0, sop / start_sop, 10 + violation)))
+            pick = np.argmin(np.where(violation <= 0, sop / start_sop, 10 + violation))
+            forecast = raw[pick]
         child = self.test(candidates[pick])
         if self.scores[child] is not None:
-            self.misses.append(raw[pick] - self.scores[child][1])
+            self.misses.append(forecast - self.scores[child][1])
         return child
 
     def survivor(self, parent, child):
-        """Deb's rules on measured values: fewer missing right answers first, then less energy."""
+        """Deb's rules on measured values: fewer missing right answers first, then less energy.
+
+        `penalty` replaces them by the paper's static penalty, which adds energy and missed limits up to one number.
+        """
         def rank(i):
             if self.scores[i] is None:
                 return np.inf, 0.0
             _, correct, sop, _ = self.scores[i]
+            if self.penalty:
+                start = self.scores[0][2]
+                return _penalty_score(correct, self.floor, self.n_val, sop, start, self.cfg.sop_budget_ratio * start, self.cfg), 0.0
             return max(0, self.floor - correct), sop
         return child if rank(child) < rank(parent) else parent
 
@@ -163,12 +178,13 @@ def _forced_genes(rng, crossed, genes):
     return crossed
 
 
-def run_afdc(evaluate, dim, n_val, rng, cfg=None, **options):
+def run_afdc(evaluate, dim, n_val, rng, cfg=None, paired=True, **options):
     """AFDC: m = z + F (best - z) + F (a - b) for every pair (a, b) of other agents, and layer-paired crossover."""
     cfg = cfg or AFDCConfig()
     search = ForesightSearch(evaluate, dim, n_val, rng, cfg, **options)
     n, agents = cfg.n_agents, search.start
     first, second = np.array([(a, b) for a in range(n) for b in range(n) if a != b]).T
+    together = 2 if paired else 1  # a layer's threshold and leak are inherited together, or each on its own
     for t in range(1, cfg.n_generations + 1):
         f = scale_factor(t, cfg.n_generations, cfg.f_max, cfg.f_min)
         z = np.array([search.z[i] for i in agents])
@@ -177,8 +193,9 @@ def run_afdc(evaluate, dim, n_val, rng, cfg=None, **options):
             others = (first != i) & (second != i)
             best = search.z[search.best]
             mutants = z[i] + f * (best - z[i]) + f * (z[first[others]] - z[second[others]])
-            crossed = _forced_genes(rng, rng.random((len(mutants), dim // 2)) <= cfg.cr, dim // 2)
-            offspring = np.where(np.repeat(crossed, 2, axis=1), mutants, z[i])
+            genes = dim // together
+            crossed = _forced_genes(rng, rng.random((len(mutants), genes)) <= cfg.cr, genes)
+            offspring = np.where(np.repeat(crossed, together, axis=1), mutants, z[i])
             outside = (offspring < 0.0) | (offspring > 1.0)
             repaired = (1 - cfg.alpha) * np.clip(offspring, 0.0, 1.0) + cfg.alpha * best
             children.append(search.birth(np.where(outside, repaired, offspring)))
@@ -188,23 +205,6 @@ def run_afdc(evaluate, dim, n_val, rng, cfg=None, **options):
 
 def _pairs(cfg):
     return (cfg.n_agents - 1) * (cfg.n_agents - 2)  # children per agent in AFDC, so every version chooses among as many
-
-
-def run_de_foresight(evaluate, dim, n_val, rng, cfg=None, **options):
-    """Standard DE/rand/1/bin with AFDC's start and foresight."""
-    cfg = cfg or AFDCConfig()
-    search = ForesightSearch(evaluate, dim, n_val, rng, cfg, **options)
-    n, count, agents = cfg.n_agents, _pairs(cfg), search.start
-    for _ in range(cfg.n_generations):
-        z = np.array([search.z[i] for i in agents])
-        children = []
-        for i in range(n):
-            a, b, c = np.argsort(rng.random((count, n)) + 9 * (np.arange(n) == i), axis=1)[:, :3].T
-            mutants = z[a] + 0.5 * (z[b] - z[c])
-            crossed = _forced_genes(rng, rng.random((count, dim)) <= cfg.cr, dim)
-            children.append(search.birth(np.clip(np.where(crossed, mutants, z[i]), 0.0, 1.0)))
-        agents = [search.survivor(parent, child) for parent, child in zip(agents, children)]
-    return search.result()
 
 
 def run_pso_foresight(evaluate, dim, n_val, rng, cfg=None, **options):

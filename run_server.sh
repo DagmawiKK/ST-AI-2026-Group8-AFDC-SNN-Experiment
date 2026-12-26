@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# The whole benchmark on one server: download the official data, build it, train the networks, run every method, report.
+# The whole benchmark on one server: download the official data, build it, train one network per dataset, run every
+# method on it, report.
 #
 #   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
-#   bash run_server.sh                    the study: 30 networks on each of four datasets, Fashion-MNIST last
-#   bash run_server.sh nmnist shd         the study on these datasets only
-#   SEEDS=5 bash run_server.sh nmnist     the first five networks; the full run continues from them
+#   bash run_server.sh                    the study: N-MNIST (30 searches per method), DVS128 (15), Fashion-MNIST (15)
+#   bash run_server.sh dvs128             the study on this dataset only
+#   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
+#   WORKERS=2 bash run_server.sh          searches at once; without it, what the processor and the GPU allow
 #   PYTHON=python3 bash run_server.sh     use an existing Python instead of making .venv
 #
-# Stop it at any time. The same command continues: downloads resume, and finished networks and searches are kept.
+# Stop it at any time (pkill -f run_server.sh; pkill -f run_benchmark.py). The same command continues: downloads resume,
+# and the trained networks and finished searches are kept.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -18,15 +21,16 @@ if [ "${1:-}" = pilot ]; then
     shift
 fi
 DATASETS=("$@")
-[ $# -gt 0 ] || DATASETS=(nmnist shd dvs128 fmnist)
-SEEDS=${SEEDS:-30}
+[ $# -gt 0 ] || DATASETS=(nmnist dvs128 fmnist)
+SEEDS=${SEEDS:-0}      # 0: as planned
+WORKERS=${WORKERS:-0}  # 0: automatic
 RAW=data/raw
 BUILT=data/processed
 OUTPUT=results/$RUN
 FIGURES=figures/$RUN
 
 for name in "${DATASETS[@]}"; do
-    case $name in nmnist|shd|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, shd, dvs128, fmnist)"; exit 1 ;; esac
+    case $name in nmnist|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, dvs128, fmnist)"; exit 1 ;; esac
 done
 
 say() { printf '\n[%s] %s\n' "$(date '+%F %T')" "$*"; }
@@ -99,9 +103,6 @@ PY
                 exit 1
             fi
         fi ;;
-    shd)
-        fetch https://zenkelab.org/datasets/shd_train.h5.gz $RAW/shd/shd_train.h5.gz md5 d47c9825dee33347913e8ce0f2be08b0
-        fetch https://zenkelab.org/datasets/shd_test.h5.gz $RAW/shd/shd_test.h5.gz md5 3062a80ec0c5719404d5b02e166543b1 ;;
     dvs128)  # IBM's own recordings, 2.9 GB
         fetch "https://ibm.ent.box.com/index.php?rm=box_download_shared_file&shared_name=3hiq58ww1pbbjrinh367ykfdf60xsfm8&file_id=f_211521748942" \
             $RAW/dvs128/DvsGesture.tar.gz md5 8a5c71fb11e24e5ca5b11866ca6c00a1 ;;
@@ -120,7 +121,6 @@ build() {
     [ -f "$done_file" ] && return
     say "Building $1"
     case $1 in
-    shd) gunzip -kf $RAW/shd/*.h5.gz ;;
     dvs128) tar -xzf $RAW/dvs128/DvsGesture.tar.gz -C $RAW/dvs128 ;;
     fmnist) gunzip -kf data/fmnist/FashionMNIST/raw/*.gz ;;
     esac
@@ -134,7 +134,7 @@ build() {
 benchmark() {  # dataset, extra options
     local folder=$BUILT
     if [ "$1" = fmnist ]; then folder=data/fmnist; fi
-    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT
+    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT --seeds "$SEEDS" --workers "$WORKERS"
 }
 
 report() {
@@ -160,7 +160,7 @@ if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it s
     exit
 fi
 
-for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train --seed-limit "$SEEDS"; done
-for name in "${DATASETS[@]}"; do say "Running every method: $name"; benchmark "$name" --seed-limit "$SEEDS"; done
+for name in "${DATASETS[@]}"; do say "Training the network: $name"; benchmark "$name" --train; done
+for name in "${DATASETS[@]}"; do say "Running every method: $name"; benchmark "$name"; done
 report
 say "Finished. Results: $OUTPUT/, figures: $FIGURES/"

@@ -1,4 +1,4 @@
-"""Tables, paired tests and figures of the thirty-network benchmark (docs/analysis_plan.md)."""
+"""Tables, paired tests and figures of the benchmark (docs/analysis_plan.md)."""
 
 from __future__ import annotations
 
@@ -12,17 +12,18 @@ import numpy as np
 
 from statsutil import holm, wilcoxon_signed_rank
 
-DATASETS = {"nmnist": "N-MNIST", "shd": "SHD", "dvs128": "DVS128 Gesture", "fmnist": "Fashion-MNIST"}
+DATASETS = {"nmnist": "N-MNIST", "dvs128": "DVS128 Gesture", "fmnist": "Fashion-MNIST"}
+SEEDS = {"nmnist": 30, "dvs128": 15, "fmnist": 15}  # planned searches per method, as in the first version of the paper
 FAMILIES = {
     "Standard methods": ("standard_de", "pso", "bo", "sg_threshold"),
-    "Standard methods with our foresight": ("de_foresight", "pso_foresight"),
-    "AFDC with one part taken out": ("no_foresight", "no_evolution", "count_only", "clips_only", "theta_only"),
+    "AFDC with one part taken out": ("theta_only", "no_pairing", "penalty", "no_foresight", "no_evolution"),
+    "A standard method with our foresight": ("pso_foresight",),
 }
 LABELS = {
     "afdc": "AFDC", "standard_de": "DE", "pso": "PSO", "bo": "BO", "sg_threshold": "SG threshold",
-    "de_foresight": "DE + our foresight", "pso_foresight": "PSO + our foresight",
+    "theta_only": "Thresholds only", "no_pairing": "Threshold and leak not paired", "penalty": "Penalty instead of Deb's rules",
     "no_foresight": "No foresight (first version)", "no_evolution": "No evolution (random children)",
-    "count_only": "Accuracy count only", "clips_only": "Clip votes only", "theta_only": "Thresholds only",
+    "pso_foresight": "PSO + our foresight",
 }
 EARLY = (100, 200)  # tries after which the saving is reported besides the final one
 ENDPOINTS = (  # (measure, name, sign that favours AFDC)
@@ -64,7 +65,7 @@ def collect(name, state):
     if len(rows) != len(state["rows"]):
         raise ValueError(f"{name}: duplicate runs")
     methods, tries = manifest["methods"], tries_per_run(state)
-    seeds = [s for s in range(manifest["seeds"]) if all((m, s) in rows for m in methods)]
+    seeds = [s for s in range(state["planned_seeds"]) if all((m, s) in rows for m in methods)]
     results = {m: [] for m in methods}
     for seed in seeds:
         goal = rows["pso", seed]["curve_saving"][-1] - 1.0  # within one point of standard PSO's final saving
@@ -72,7 +73,7 @@ def collect(name, state):
             row = rows[method, seed]
             if len(row["curve_saving"]) != tries or row["n_evals"] != tries:
                 raise ValueError(f"{name}: {method} seed {seed} did not use {tries} tries")
-            results[method].append(measure(row, state["networks"][str(seed)], goal))
+            results[method].append(measure(row, state["network"], goal))
     return seeds, {m: {k: np.array([r[k] for r in rs]) for k in rs[0]} for m, rs in results.items() if rs}
 
 
@@ -97,25 +98,24 @@ def compare(results):
 def fitness(results):
     """Fitness of every run: energy left on validation in % of the start, over tries that keep the limits. Lower is better.
 
-    The true optimum is unknown, so the gap is measured to the best answer any method found on the same network.
+    The true optimum is unknown, so the gap is measured to the best answer of any run of any method.
     """
     left = {method: 100 - r["final"] for method, r in results.items()}
-    best = np.min(list(left.values()), axis=0)
+    best = np.min(list(left.values()))
     return left, {method: 100 * (values / best - 1) for method, values in left.items()}
 
 
 def print_report(name, state):
     seeds, results = collect(name, state)
-    total, tries = state["manifest"]["seeds"], tries_per_run(state)
+    total, tries, network = state["planned_seeds"], tries_per_run(state), state["network"]
     never = 2 * tries
     if state["manifest"].get("pilot"):
-        print("\nPILOT: a short test on networks outside the study. These numbers say nothing about the methods.")
-    print(f"\n## {DATASETS[name]}: {len(seeds)} of {total} networks complete\n")
+        print("\nPILOT: short searches on a network outside the study. These numbers say nothing about the methods.")
+    print(f"\n## {DATASETS[name]}: {len(seeds)} of {total} runs per method complete\n")
     if not seeds:
         return
-    networks = [state["networks"][str(s)] for s in seeds]
-    print(f"Starting networks: {_mean([100 * n['test_acc'] for n in networks])} % correct on unseen clips; "
-          f"training seeds {', '.join(str(n['train_seed']) for n in networks)}.\n")
+    print(f"One frozen network (training seed {network['train_seed']}): {100 * network['val_acc']:.1f} % correct on validation, "
+          f"{100 * network['test_acc']:.1f} % on unseen clips. Every run is a new search on it.\n")
     print("| Method | Energy saved % | Accuracy lost (points) | Runs losing over 1 point | Average saving during search % "
           "| Tries to goal (median) | Never reached |")
     print("|---|---:|---:|---:|---:|---:|---:|")
@@ -123,8 +123,8 @@ def print_report(name, state):
         over = int((r["lost"] > 1 + 1e-9).sum())
         print(f"| {LABELS[method]} | {_mean(r['saved'])} | {_mean(r['lost'], 2)} | {over}/{len(seeds)} | "
               f"{_mean(r['average'])} | {np.median(r['tries']):.0f} | {int((r['tries'] == never).sum())}/{len(seeds)} |")
-    print(f"\nMean ± sample SD on unseen clips. Goal: within one point of standard PSO's final validation saving on the "
-          f"same network; a run that never gets there is charged {never} tries.\n")
+    print(f"\nMean ± sample SD on unseen clips. Goal: within one point of standard PSO's final validation saving with "
+          f"the same seed; a run that never gets there is charged {never} tries.\n")
     shown = " / ".join(str(min(t, tries)) for t in (*EARLY, tries))
     print(f"| Method | Saving on validation after {shown} tries % | Floor held | All limits held | "
           "Worst accuracy loss | Energy saved with input layer % | Seconds per search |")
@@ -139,7 +139,7 @@ def print_report(name, state):
     print("\n| Method | Mean fitness | Standard deviation | Best fitness | Gap to best known % | Against AFDC % | Wilcoxon p |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     for method, values in left.items():
-        against, p = f"{100 * (values.mean() / left['afdc'].mean() - 1):+.2f}", "after all networks"
+        against, p = f"{100 * (values.mean() / left['afdc'].mean() - 1):+.2f}", "after all runs"
         if method == "afdc":
             against, p = "reference", "reference"
         elif tests:
@@ -147,12 +147,14 @@ def print_report(name, state):
         spread = f"{np.std(values, ddof=1):.2f}" if len(seeds) > 1 else "-"
         print(f"| {LABELS[method]} | {values.mean():.2f} | {spread} | {values.min():.2f} | {gap[method].mean():.2f} | {against} | {p} |")
     print("\nFitness: energy left on validation in % of the start, counting only tries that keep the accuracy floor and the "
-          "firing band; lower is better. Best known: the best answer of any method on the same network. + is worse than AFDC. "
-          "p: paired two-sided test over networks, Holm-corrected.")
+          "firing band; lower is better. Best known: the best answer of any run. + is worse than AFDC. p: paired two-sided "
+          "test over search seeds, Holm-corrected.")
+    print("Seconds per search are for orientation only: several searches ran at once.")
     if tests is None:
-        print("\nNo significance tests until every network is complete.")
+        print("\nNo significance tests until every planned run is complete.")
         return
-    print("\nAFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-biserial, 0 to 1).\n")
+    print("\nAFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-biserial, 0 to 1). The tests cover "
+          "the luck of the search on this one network. They say nothing about other networks.\n")
     print("| Method | " + " | ".join(label for _, label, _ in ENDPOINTS) + " |")
     print("|---|" + "---:|" * len(ENDPOINTS))
     for family, methods in FAMILIES.items():
@@ -199,7 +201,7 @@ def draw_figures(states, folder):
             ax.plot(np.arange(1, curves.shape[1] + 1), np.median(curves, axis=0), color=color, linestyle=dash, linewidth=2,
                     label=LABELS[method], zorder=3 if method == "afdc" else 2)
         ax.set(title=DATASETS[name], xlabel="Tries", xlim=(1, tries_per_run(state)))
-    axes[0, 0].set_ylabel("Energy saved on validation (%)\nmedian over networks")
+    axes[0, 0].set_ylabel("Energy saved on validation (%)\nmedian over runs")
     finish(fig, "saving_by_tries", axes[0, 0])
 
     sideways = {"orientation": "horizontal"} if "orientation" in inspect.signature(plt.boxplot).parameters else {"vert": False}
@@ -227,15 +229,14 @@ def draw_figures(states, folder):
         ax.axhline(1, color="#666666", linewidth=1.2, linestyle=(0, (6, 4)), zorder=1)
         ax.annotate("1 point", (1, 1), xycoords=("axes fraction", "data"), ha="right", va="bottom", color="#666666")
         ax.set(title=DATASETS[name], xlabel="Energy saved on unseen clips (%)")
-    axes[0, 0].set_ylabel("Accuracy lost on unseen clips (points)\none mark per network")
+    axes[0, 0].set_ylabel("Accuracy lost on unseen clips (points)\none mark per run")
     finish(fig, "accuracy_by_saving", axes[0, 0])
 
     fig, axes = panels(2)
     for column, (name, state) in enumerate(states.items()):
         rows = [r for r in state["rows"] if r["method"] == "afdc"]
         for ax, key in zip(axes[:, column], ("theta", "beta")):
-            start = np.array([state["networks"][str(r["seed"])][key] for r in rows])
-            change = 100 * (np.array([r[key] for r in rows]) / start - 1)
+            change = 100 * (np.array([r[key] for r in rows]) / np.array(state["network"][key]) - 1)
             layers = np.arange(1, change.shape[1] + 1)
             ax.axhline(0, color="#bbbbbb", linewidth=1, zorder=1)
             ax.scatter(np.tile(layers, len(rows)), change.ravel(), s=16, color=looks["afdc"][0], alpha=0.35, linewidths=0)
@@ -259,10 +260,10 @@ def main():
             state = json.loads(path.read_text())
             print_report(name, state)
             seeds, _ = collect(name, state)
-            if seeds:  # draw finished networks only
+            if seeds:  # draw complete seeds only
                 states[name] = dict(state, rows=[r for r in state["rows"] if r["seed"] in seeds])
     if not states:
-        raise SystemExit(f"No finished networks in {args.results_dir}")
+        raise SystemExit(f"No finished runs in {args.results_dir}")
     draw_figures(states, args.fig_dir)
     print(f"\nFigures: {args.fig_dir}/")
 

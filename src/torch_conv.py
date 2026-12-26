@@ -48,9 +48,9 @@ def lif_sequence(current, beta, theta):
     membrane = current.new_zeros(current.shape[0], *current.shape[2:])
     spikes = []
     for step in range(current.shape[1]):
-        potential = beta * membrane + current[:, step]
+        potential = (beta * membrane).add_(current[:, step])
         fired = HardSpike.apply(potential, theta)
-        membrane = potential - fired * theta
+        membrane = torch.addcmul(potential, fired, theta, value=-1)
         spikes.append(fired)
     return torch.stack(spikes, dim=1)
 

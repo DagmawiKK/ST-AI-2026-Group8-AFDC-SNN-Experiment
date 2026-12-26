@@ -17,7 +17,7 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from snn_eval import Benchmark, digest_tensors
-from run_benchmark import ARMS, Ledger, _keep_floor, run_arm, run_suite
+from run_benchmark import ARMS, Ledger, _keep_floor, run_arm, run_suite, searches_at_once
 from torch_conv import lif_sequence
 
 
@@ -42,6 +42,16 @@ def toy():
     y = torch.zeros(8, dtype=torch.long)
     return Benchmark("toy", _ToySNN(), np.ones(1), np.array([0.8]), (x, y),
                      (x[:4], y[:4]), (x[4:], y[4:]), 2, 2)
+
+
+def open_toy(name, data_dir, folder, train_seed, device):
+    return toy(), train_seed
+
+
+def open_other_toy(*source):
+    bench, train_seed = open_toy(*source)
+    bench.model.gain += 0.01
+    return bench, train_seed
 
 
 class TestPhase2Run(unittest.TestCase):
@@ -74,30 +84,29 @@ class TestPhase2Run(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "budget"):
             ledger.evaluate(np.full(2, .5))
 
-    def test_every_seed_gets_its_own_network_and_an_interrupted_run_continues(self):
+    def run_toy(self, folder, **options):
         small = AFDCConfig(n_agents=4, n_generations=1)
-        x, y = toy().fit
-        splits = (x, y), (x[:4], y[:4]), (x[4:], y[4:])
+        output = io.StringIO()
+        with patch("run_benchmark.AFDCConfig", return_value=small), patch.dict("run_benchmark.BUDGETS", toy=0.75), \
+                patch.dict("run_benchmark.SEEDS", toy=1), patch("run_benchmark.print_report"), \
+                patch("run_benchmark.open_network", options.pop("network", open_toy)), redirect_stdout(output):
+            run_suite("toy", None, folder, torch.device("cpu"), **options)
+        return json.loads((Path(folder) / "toy_results.json").read_text()), output.getvalue()
 
-        def network(name, splits, seed, folder, device, first_seed=1200):
-            bench = toy()
-            bench.model.gain.data += 0.01 * seed
-            return bench, first_seed + seed
-
-        with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.AFDCConfig", return_value=small), \
-                patch.dict("run_benchmark.BUDGETS", toy=0.75), patch("run_benchmark.print_report"), \
-                patch("run_benchmark.get_benchmark", side_effect=network) as trained:
-            cpu = torch.device("cpu")
+    def test_an_interrupted_run_continues_and_seeds_can_be_added(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, _ = self.run_toy(tmp)
+            self.assertEqual([(r["seed"], r["method"]) for r in first["rows"]], [(0, m) for m in ARMS])
             path = Path(tmp) / "toy_results.json"
-            run_suite("toy", splits, tmp, cpu, seed_limit=1)
-            run_suite("toy", splits, tmp, cpu, seed_limit=2)
-            self.assertEqual([c.args[2] for c in trained.call_args_list], [0, 1])  # seed 0 is not repeated
-            saved = json.loads(path.read_text())
+            path.write_text(json.dumps(dict(first, rows=first["rows"][:-2])))  # stopped before the last two searches
+            saved, output = self.run_toy(tmp, seeds=2)
+            self.assertIn(f"{len(ARMS) - 2} searches done, {len(ARMS) + 2} to do", output)
             self.assertEqual([(r["seed"], r["method"]) for r in saved["rows"]], [(s, m) for s in (0, 1) for m in ARMS])
-            self.assertNotEqual(saved["networks"]["0"]["weights"], saved["networks"]["1"]["weights"])
+            self.assertEqual((first["planned_seeds"], saved["planned_seeds"]), (1, 2))
+            self.assertEqual(first["protocol_id"], saved["protocol_id"])
             # 20 input spikes per clip, three synapses each, on top of the counted internal SOPs.
-            network0 = saved["networks"]["0"]
-            self.assertAlmostEqual(network0["val_total_sop_per_sample"] - network0["val_sop_per_sample"], 60)
+            network = saved["network"]
+            self.assertAlmostEqual(network["val_total_sop_per_sample"] - network["val_sop_per_sample"], 60)
             for row in saved["rows"]:
                 with gzip.open(Path(tmp) / row["trace"]) as f:
                     events = json.load(f)["records"]
@@ -109,17 +118,35 @@ class TestPhase2Run(unittest.TestCase):
             original = trace.read_bytes()
             trace.write_bytes(original[:20])
             with self.assertRaisesRegex(ValueError, "audit log"):
-                run_suite("toy", splits, tmp, cpu, seed_limit=2)
+                self.run_toy(tmp, seeds=2)
             trace.write_bytes(original)
-            x[0, 0, 0] += .001
             with self.assertRaisesRegex(ValueError, "Protocol changed"):
-                run_suite("toy", splits, tmp, cpu, seed_limit=2)
+                self.run_toy(tmp, seeds=2, network=open_other_toy)
             self.assertEqual(saved, json.loads(path.read_text()))
 
-            output = io.StringIO()
-            with patch("run_benchmark.train_network", return_value=toy().model), redirect_stdout(output):
-                run_suite("toy", splits, Path(tmp) / "pilot", cpu, pilot=True)
-            pilot = json.loads((Path(tmp) / "pilot/toy_results.json").read_text())
-            self.assertEqual([n["train_seed"] for n in pilot["networks"].values()], [900, 901])  # not in the study
-            self.assertEqual(len(pilot["rows"]), 2 * len(ARMS))
-            self.assertIn("training identical, afdc identical, bo identical, sg_threshold identical", output.getvalue())
+    def test_searches_side_by_side_give_the_same_results_as_one_by_one(self):
+        with tempfile.TemporaryDirectory() as alone, tempfile.TemporaryDirectory() as together:
+            one, _ = self.run_toy(alone, workers=1)
+            two, _ = self.run_toy(together, workers=2)
+            self.assertEqual({r.pop("side_by_side") for r in two["rows"]}, {2})
+            for row in one["rows"] + two["rows"]:
+                row.pop("side_by_side", None), row.pop("elapsed_seconds"), row.pop("trace_sha256")
+            self.assertEqual(one, two)
+
+    def test_the_pilot_repeats_searches_and_uses_another_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pilot, output = self.run_toy(tmp, pilot=True, workers=1)
+        self.assertEqual((pilot["network"]["train_seed"], pilot["manifest"]["pilot"]), (900, True))
+        self.assertEqual(len(pilot["rows"]), 2 * len(ARMS))
+        self.assertIn("afdc identical, pso identical, bo identical, sg_threshold identical", output)
+        self.assertIn("The study will take roughly", output)
+
+    def test_the_number_of_searches_at_once_respects_the_processor(self):
+        with patch.dict("run_benchmark.SIDE_BY_SIDE", toy=8):
+            for cores in (1, 3, 64):
+                with patch("run_benchmark.usable_cores", return_value=cores):
+                    self.assertEqual(searches_at_once(toy()), min(cores, 8))
+
+
+if __name__ == "__main__":
+    unittest.main()

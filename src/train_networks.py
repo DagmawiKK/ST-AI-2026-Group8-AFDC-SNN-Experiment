@@ -1,4 +1,4 @@
-"""Train one network per seed with a fixed recipe, then hand it over frozen.
+"""Train the network of a dataset with a fixed recipe, then hand it over frozen.
 
 The number of epochs is fixed in advance and the last epoch is kept. Neither
 validation nor test clips take part in training, so the only thing the search
@@ -19,10 +19,9 @@ from snn_eval import MODELS, NMNIST, fit_logits, make_benchmark
 RECIPES = {
     "fmnist": dict(epochs=8, batch=256, lr=1e-3, decay=1e-4),
     "nmnist": dict(epochs=12, batch=256, lr=2e-3, decay=1e-3),
-    "shd": dict(epochs=30, batch=128, lr=4e-3, decay=0.02, smoothing=0.1),
     "dvs128": dict(epochs=60, batch=8, lr=1e-3, decay=1e-4, clip=1.0),
 }
-FIRST_SEED = 1200  # the study's training seeds are 1200 to 1229; no search ever ran on them before
+TRAIN_SEED = 1200  # the study's networks; no search ever ran on them before
 MAX_REPLACEMENTS = 5
 
 
@@ -44,10 +43,6 @@ def train_network(name, fit, seed, device):
     batches = -(-len(y) // recipe["batch"])
     if name == "fmnist":
         optimizer, schedule = torch.optim.Adam(groups, lr=recipe["lr"]), None
-    elif name == "shd":
-        optimizer = torch.optim.AdamW(groups, lr=recipe["lr"])
-        schedule = torch.optim.lr_scheduler.OneCycleLR(
-            optimizer, recipe["lr"], total_steps=recipe["epochs"] * batches, pct_start=0.15)
     else:
         optimizer = torch.optim.AdamW(groups, lr=recipe["lr"])
         schedule = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -55,11 +50,7 @@ def train_network(name, fit, seed, device):
     for _ in range(recipe["epochs"]):
         for idx in torch.randperm(len(y)).split(recipe["batch"]):
             inputs = x[idx].to(device, dtype=torch.float32)
-            if name == "shd":  # small shifts in pitch and dropped inputs
-                inputs = torch.roll(inputs, int(torch.randint(-4, 5, ())), dims=2)
-                inputs = inputs * (torch.rand_like(inputs) > 0.1)
-            loss = F.cross_entropy(fit_logits(model, inputs, theta, model.retentions()), y[idx].to(device),
-                                   label_smoothing=recipe.get("smoothing", 0.0))
+            loss = F.cross_entropy(fit_logits(model, inputs, theta, model.retentions()), y[idx].to(device))
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if "clip" in recipe:
@@ -76,29 +67,28 @@ def restore(name, state, device):
     return model.to(device)
 
 
-def get_benchmark(name, splits, seed, folder, device, first_seed=FIRST_SEED):
-    """Load or train the network of one seed and return (frozen benchmark, training seed).
+def get_benchmark(name, splits, train_seed, folder, device):
+    """Load or train the one network of a dataset and return (frozen benchmark, training seed).
 
     A network that starts outside the 2-35% firing band has no valid starting
-    point for any method. It is replaced by the next training seed before any
-    search runs; the training seed that was used is reported.
+    point for any method. It is replaced by the training seed 1000 higher
+    before any search runs; the training seed that was used is reported.
     """
     folder.mkdir(parents=True, exist_ok=True)
-    for attempt in range(MAX_REPLACEMENTS + 1):
-        train_seed = first_seed + 1000 * attempt + seed
-        path = folder / f"{name}_{train_seed}.pt"
+    for seed in range(train_seed, train_seed + 1000 * (MAX_REPLACEMENTS + 1), 1000):
+        path = folder / f"{name}_{seed}.pt"
         if path.exists():
             model = restore(name, torch.load(path, map_location="cpu", weights_only=True), device)
         else:
-            print(f"{name}: training network {train_seed}", flush=True)
+            print(f"{name}: training network {seed}", flush=True)
             clock = time.perf_counter()
-            model = train_network(name, splits[0], train_seed, device)
+            model = train_network(name, splits[0], seed, device)
             print(f"{name}: trained in {time.perf_counter() - clock:.0f} s", flush=True)
             partial = path.with_suffix(".tmp")
             torch.save(model.state_dict(), partial)
             partial.replace(path)
         bench = make_benchmark(name, model, splits)
         if bench.evaluate(bench.theta, bench.beta)[0] is not None:
-            return bench, train_seed
-        print(f"{name}: network {train_seed} starts outside the firing band and is replaced")
-    raise RuntimeError(f"{name}: no usable network for seed {seed}")
+            return bench, seed
+        print(f"{name}: network {seed} starts outside the firing band and is replaced")
+    raise RuntimeError(f"{name}: no usable network")
