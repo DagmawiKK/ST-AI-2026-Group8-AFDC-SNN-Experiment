@@ -93,7 +93,7 @@ with zipfile.ZipFile(folder / "bundle.zip") as bundle:
             with bundle.open(name) as source, open(folder / Path(name).name, "wb") as target:
                 shutil.copyfileobj(source, target)
 PY
-            rm $RAW/nmnist/bundle.zip
+            rm -f $RAW/nmnist/bundle.zip
             if ! nmnist_is_complete; then
                 echo "N-MNIST does not match its published checksums. Start again."
                 exit 1
@@ -127,7 +127,7 @@ build() {
     if [ "$1" != fmnist ]; then
         "$PYTHON" -u src/data.py "$1" --raw "$RAW/$1" --output $BUILT
     fi
-    if [ "$1" = dvs128 ]; then rm -r $RAW/dvs128/DvsGesture; fi  # unpacked copy only; the archive stays
+    if [ "$1" = dvs128 ]; then rm -rf $RAW/dvs128/DvsGesture; fi  # unpacked copy only; the archive stays
     touch "$done_file"
 }
 
