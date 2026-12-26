@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
 # The whole benchmark on one server: download the official data, build it, train the networks, run every method, report.
 #
-#   bash run_server.sh                    all four datasets, Fashion-MNIST last
-#   bash run_server.sh nmnist shd         only these
-#   SEEDS=1 bash run_server.sh nmnist     first network only (a pilot; the full run continues from it)
-#   PYTHON=/path/to/python bash run_server.sh    use an existing environment instead of .venv
+#   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
+#   bash run_server.sh pilot nmnist       the same test for some datasets only
+#   bash run_server.sh                    the study: 30 networks on each of four datasets, Fashion-MNIST last
+#   bash run_server.sh nmnist shd         the study on these datasets only
+#   SEEDS=5 bash run_server.sh nmnist     the first five networks; the full run continues from them
+#   PYTHON=python3 bash run_server.sh     use an existing Python instead of making .venv
 #
 # Stop it at any time. The same command continues: downloads resume, and finished networks and searches are kept.
 set -euo pipefail
 cd "$(dirname "$0")"
 
+RUN=study
+if [ "${1:-}" = pilot ]; then
+    RUN=pilot
+    shift
+fi
 DATASETS=("$@")
 [ $# -gt 0 ] || DATASETS=(nmnist shd dvs128 fmnist)
-SEEDS=${SEEDS:-10}
+SEEDS=${SEEDS:-30}
 RAW=data/raw
 BUILT=data/processed
-OUTPUT=results/study
+OUTPUT=results/$RUN
+FIGURES=figures/$RUN
 
 for name in "${DATASETS[@]}"; do
     case $name in nmnist|shd|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, shd, dvs128, fmnist)"; exit 1 ;; esac
@@ -126,13 +134,33 @@ build() {
 benchmark() {  # dataset, extra options
     local folder=$BUILT
     if [ "$1" = fmnist ]; then folder=data/fmnist; fi
-    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT --seed-limit "$SEEDS"
+    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT
 }
+
+report() {
+    say "Tables and figures"
+    "$PYTHON" src/study_report.py --results-dir $OUTPUT --fig-dir $FIGURES | tee $OUTPUT/report.md
+}
+
+if [ $RUN = pilot ]; then
+    say "Unit tests"
+    "$PYTHON" -m unittest discover -s tests > pilot_tests.log 2>&1 || { tail -40 pilot_tests.log; exit 1; }
+    tail -3 pilot_tests.log
+fi
 
 for name in "${DATASETS[@]}"; do download "$name"; done
 for name in "${DATASETS[@]}"; do build "$name"; done
-for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train; done
-for name in "${DATASETS[@]}"; do say "Running every method: $name"; benchmark "$name"; done
-say "Tables and figures"
-"$PYTHON" src/study_report.py --results-dir $OUTPUT | tee $OUTPUT/report.md
-say "Finished. Results: $OUTPUT/, figures: figures/study/"
+
+if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it stays unseen until the study
+    for name in "${DATASETS[@]}"; do
+        [ "$name" = fmnist ] || { say "Pilot: $name"; benchmark "$name" --pilot; }
+    done
+    if compgen -G "$OUTPUT/*_results.json" > /dev/null; then report; fi
+    say "PILOT PASSED. Everything ran from download to figures. Start the study with: bash run_server.sh"
+    exit
+fi
+
+for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train --seed-limit "$SEEDS"; done
+for name in "${DATASETS[@]}"; do say "Running every method: $name"; benchmark "$name" --seed-limit "$SEEDS"; done
+report
+say "Finished. Results: $OUTPUT/, figures: $FIGURES/"

@@ -7,6 +7,8 @@ knows about a network is what it measures itself.
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import torch
 from torch.nn import functional as F
@@ -20,7 +22,7 @@ RECIPES = {
     "shd": dict(epochs=30, batch=128, lr=4e-3, decay=0.02, smoothing=0.1),
     "dvs128": dict(epochs=60, batch=8, lr=1e-3, decay=1e-4, clip=1.0),
 }
-FIRST_SEED = 1000  # training seeds below this were used while the method was developed
+FIRST_SEED = 1200  # the study's training seeds are 1200 to 1229; no search ever ran on them before
 MAX_REPLACEMENTS = 5
 
 
@@ -74,7 +76,7 @@ def restore(name, state, device):
     return model.to(device)
 
 
-def get_benchmark(name, splits, seed, folder, device):
+def get_benchmark(name, splits, seed, folder, device, first_seed=FIRST_SEED):
     """Load or train the network of one seed and return (frozen benchmark, training seed).
 
     A network that starts outside the 2-35% firing band has no valid starting
@@ -83,13 +85,15 @@ def get_benchmark(name, splits, seed, folder, device):
     """
     folder.mkdir(parents=True, exist_ok=True)
     for attempt in range(MAX_REPLACEMENTS + 1):
-        train_seed = FIRST_SEED * (attempt + 1) + seed
+        train_seed = first_seed + 1000 * attempt + seed
         path = folder / f"{name}_{train_seed}.pt"
         if path.exists():
             model = restore(name, torch.load(path, map_location="cpu", weights_only=True), device)
         else:
             print(f"{name}: training network {train_seed}", flush=True)
+            clock = time.perf_counter()
             model = train_network(name, splits[0], train_seed, device)
+            print(f"{name}: trained in {time.perf_counter() - clock:.0f} s", flush=True)
             partial = path.with_suffix(".tmp")
             torch.save(model.state_dict(), partial)
             partial.replace(path)

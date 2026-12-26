@@ -6,6 +6,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -22,9 +23,10 @@ from afdc_optimizer import (
 from foresight import run_afdc, run_de_foresight, run_pso_foresight, run_random_foresight
 from snn_eval import BATCHES, digest_tensors, fit_logits, load_splits
 from study_report import DATASETS, print_report
-from train_networks import RECIPES, get_benchmark
+from train_networks import RECIPES, get_benchmark, train_network
 
-SEEDS = 10
+SEEDS = 30  # networks per dataset, one search per method on each
+PILOT = dict(seeds=2, generations=5, first_seed=900)  # small test of the whole chain on networks outside the study
 BUDGETS = {"nmnist": 0.75, "shd": 0.80, "dvs128": 0.80, "fmnist": 0.75}  # SOP budget / starting SOPs
 SG_LR = 0.001
 SOURCES = ("afdc_optimizer.py", "feasibility_step.py", "foresight.py", "lif.py", "run_benchmark.py", "snn_eval.py",
@@ -178,11 +180,11 @@ def run_arm(method, seed, bench, cfg):
     return result, ledger
 
 
-def protocol(name, splits, cfg, device):
+def protocol(name, splits, cfg, device, pilot=False):
     source = hashlib.sha256()
     for file in SOURCES:
         source.update(Path(__file__).with_name(file).read_bytes())
-    meta = dict(dataset=name, config=asdict(cfg), methods=list(ARMS), seeds=SEEDS, sg_lr=SG_LR, recipe=RECIPES.get(name),
+    meta = dict(dataset=name, config=asdict(cfg), methods=list(ARMS), seeds=PILOT["seeds"] if pilot else SEEDS, pilot=pilot, sg_lr=SG_LR, recipe=RECIPES.get(name),
                 batches=BATCHES.get(name), code=source.hexdigest(), split=digest_tensors([t for part in splits for t in part]),
                 torch=str(torch.__version__), numpy=np.__version__, cuda=torch.version.cuda,
                 device=torch.cuda.get_device_name(device) if device.type == "cuda" else str(device))
@@ -224,7 +226,8 @@ def _save(path, state):
 def _resume(path, key):
     state = json.loads(path.read_text())
     if state["protocol_id"] != key:
-        raise ValueError("Protocol changed: use a fresh output directory; never merge earlier rows")
+        raise ValueError(f"Protocol changed (code, data, library versions or GPU). Move {path.parent} away to start again; "
+                         "earlier results are never mixed with new ones")
     done = set()
     for row in state["rows"]:
         pair = row["method"], row["seed"]
@@ -235,12 +238,16 @@ def _resume(path, key):
     return state, done
 
 
-def run_suite(name, splits, output, device, *, seed_limit=SEEDS):
+def run_suite(name, splits, output, device, *, seed_limit=None, pilot=False):
     """Run seed by seed, so a session can stop at any time and later continue where it left off."""
-    if not 1 <= seed_limit <= SEEDS:
-        raise ValueError(f"Expected 1 to {SEEDS} seeds")
-    cfg = AFDCConfig(sop_budget_ratio=BUDGETS[name])
-    key, meta = protocol(name, splits, cfg, device)
+    seeds = PILOT["seeds"] if pilot else SEEDS
+    seed_limit = seed_limit or seeds
+    if not 1 <= seed_limit <= seeds:
+        raise ValueError(f"Expected 1 to {seeds} seeds")
+    shorter = dict(n_generations=PILOT["generations"]) if pilot else {}
+    other_networks = dict(first_seed=PILOT["first_seed"]) if pilot else {}
+    cfg = AFDCConfig(sop_budget_ratio=BUDGETS[name], **shorter)
+    key, meta = protocol(name, splits, cfg, device, pilot)
     folder = Path(output)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{name}_results.json"
@@ -253,7 +260,7 @@ def run_suite(name, splits, output, device, *, seed_limit=SEEDS):
         todo = [method for method in ARMS if (method, seed) not in done]
         if not todo:
             continue
-        bench, train_seed = get_benchmark(name, splits, seed, folder / "networks", device)
+        bench, train_seed = get_benchmark(name, splits, seed, folder / "networks", device, **other_networks)
         weights = digest_tensors(bench.model.state_dict().values())
         start, _ = bench.evaluate(bench.theta, bench.beta)
         if str(seed) not in state["networks"]:
@@ -289,12 +296,33 @@ def run_suite(name, splits, output, device, *, seed_limit=SEEDS):
             _save(path, state)
             print(f"seed {seed} {method}: {row['curve_saving'][-1]:.1f} % saved on validation, "
                   f"{res.n_rejected} rejected, {elapsed:.0f} s", flush=True)
-    print_report(name, state)
+    if pilot:
+        check_pilot(name, splits, folder, device, cfg, state)
+    else:
+        print_report(name, state)
 
 
-def train(name, splits, output, device, *, seed_limit=SEEDS):
+def check_pilot(name, splits, folder, device, cfg, state):
+    """Do training and searching repeat exactly on this machine, and how long will the study take?"""
+    network = state["networks"]["0"]
+    again = train_network(name, splits[0], network["train_seed"], device)
+    repeats = {"training": digest_tensors(again.state_dict().values()) == network["weights"]}
+    bench, _ = get_benchmark(name, splits, 0, folder / "networks", device, PILOT["first_seed"])
+    for method in ("afdc", "bo", "sg_threshold"):
+        _, ledger = run_arm(method, 0, bench, cfg)
+        with gzip.open(folder / f"traces/{name}/{method}_00.json.gz", "rt") as saved:
+            repeats[method] = json.load(saved)["records"] == json.loads(json.dumps(ledger.records))
+    print("\nRepeated with the same seed: "
+          + ", ".join(f"{part} {'identical' if same else 'DIFFERENT'}" for part, same in repeats.items()))
+    full = AFDCConfig()
+    tries = full.n_agents * (full.n_generations + 1) / (cfg.n_agents * (cfg.n_generations + 1))
+    hours = sum(row["elapsed_seconds"] for row in state["rows"]) * tries * SEEDS / PILOT["seeds"] / 3600
+    print(f"The searches of the study will take roughly {hours:.1f} hours on {name}, training not included.")
+
+
+def train(name, splits, output, device, *, seed_limit=None):
     """Train the networks that are still missing and check each one. No search and no test clips."""
-    for seed in range(seed_limit):
+    for seed in range(seed_limit or SEEDS):
         bench, train_seed = get_benchmark(name, splits, seed, Path(output) / "networks", device)
         start, _ = bench.evaluate(bench.theta, bench.beta)
         if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
@@ -308,9 +336,14 @@ def main():
     parser.add_argument("dataset", choices=DATASETS)
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results/study"))
-    parser.add_argument("--seed-limit", type=int, default=SEEDS, help="Run seeds [0, limit); continue later without it")
+    parser.add_argument("--seed-limit", type=int, help="Run seeds [0, limit); continue later without it")
     parser.add_argument("--train", action="store_true", help="Only train and check the networks; no search, no test clips")
+    parser.add_argument("--pilot", action="store_true", help="Test the whole chain on two small runs outside the study")
     args = parser.parse_args()
+    if args.pilot and args.dataset == "fmnist":
+        parser.error("Fashion-MNIST stays unseen until the study")
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # needed for repeatable matrix products on a GPU
+    torch.use_deterministic_algorithms(True, warn_only=True)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -319,7 +352,7 @@ def main():
     if args.train:
         train(args.dataset, splits, args.output, device, seed_limit=args.seed_limit)
     else:
-        run_suite(args.dataset, splits, args.output, device, seed_limit=args.seed_limit)
+        run_suite(args.dataset, splits, args.output, device, seed_limit=args.seed_limit, pilot=args.pilot)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,10 @@ data/processed/.*.built
 data/processed/*_frames.npy
 data/processed/*.npz
 
+# Short test of the whole chain. Not part of the study.
+results/pilot/
+figures/pilot/
+
 # Folders to upload to Kaggle, made from src/ and data/processed/.
 upload/
 

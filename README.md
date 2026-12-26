@@ -20,19 +20,23 @@ Only the child with the largest *forecast energy saving × chance to hold the ac
 
 Selection uses the accuracy floor and the firing band. Energy is what AFDC minimizes; whether the SOP budget is met is reported for every answer.
 
-## Ten-Network Benchmark
+## Thirty-Network Benchmark
 
-Every seed trains its own network, freezes it, and gives each of 12 methods the same 620 tries. Datasets: N-MNIST, SHD, DVS128 Gesture and, last, Fashion-MNIST. Methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
+Thirty independent runs per method and dataset: every seed trains its own network, freezes it, and gives each of 12 methods the same 620 tries. Datasets: N-MNIST, SHD, DVS128 Gesture and, last, Fashion-MNIST. Methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
 
 ### On a server
 
 One script downloads the official files with `curl`, checks them, builds the data, trains the networks, runs every method and makes the tables:
 
 ```bash
-nohup bash run_server.sh > run.log 2>&1 &   # everything; follow it with: tail -f run.log
-SEEDS=1 bash run_server.sh nmnist           # pilot: first network only
+bash run_server.sh pilot                    # first: a short test of everything
+nohup bash run_server.sh > run.log 2>&1 &   # the study; follow it with: tail -f run.log
 bash run_server.sh shd dvs128               # only some datasets
 ```
+
+The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST, SHD and DVS128 through training, all 12 methods, tables and figures with two networks and 120 tries. It repeats one training and three searches to check that the same seed gives the same result, and it estimates how long the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
+
+To use a Python that already has PyTorch, put `PYTHON=python3` before `bash`. The study needs the same one from start to end.
 
 It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for DVS128 and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time: the same command resumes downloads and keeps finished networks and searches. Results of different code, data, library versions or GPU types are never mixed.
 
@@ -42,7 +46,7 @@ It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for D
 python3 src/data.py nmnist --raw FOLDER             # build the data once from the official files
 python3 src/run_benchmark.py nmnist --train         # train and check the networks; no search
 python3 src/run_benchmark.py nmnist --seed-limit 1  # first network, all methods
-python3 src/run_benchmark.py nmnist                 # all ten; continues where it stopped
+python3 src/run_benchmark.py nmnist                 # all thirty; continues where it stopped
 python3 src/study_report.py                         # tables, tests and figures
 ```
 
@@ -55,9 +59,19 @@ On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every s
 | [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2, log counts |
 | Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
 
+### What is saved
+
+| Where | What |
+|---|---|
+| `results/study/<dataset>_results.json` | Every run: settings found, accuracy, energy, saving after every try; code fingerprint, library versions and GPU |
+| `results/study/traces/` | Log of every single try of every run |
+| `results/study/networks/` | The trained networks. Keep them: retraining on another GPU can give slightly different ones |
+| `results/study/report.md` | Tables: fitness, gap to the best known answer, Wilcoxon tests, ablation |
+| `figures/study/` | Convergence curves, boxplots and two more figures as SVG, PDF and PNG |
+
 ## Archived Single-Network Results
 
-These results are from the first version of the paper: one fixed network per dataset and AFDC without foresight (`no_foresight` in the new benchmark). Their DVS128 data had on/off frames that ended after six seconds and validation clips from the same recordings as the training clips, so they are not comparable with the ten-network benchmark.
+These results are from the first version of the paper: one fixed network per dataset and AFDC without foresight (`no_foresight` in the new benchmark). Their DVS128 data had on/off frames that ended after six seconds and validation clips from the same recordings as the training clips, so they are not comparable with the thirty-network benchmark.
 
 All stochastic methods share one frozen checkpoint, fixed stratified splits, and an identical 620-slot forward-simulation budget per seed (30 seeds on N-MNIST; 15 seeds on Fashion-MNIST and DVS128 Gesture). **Both** counts the same seeds meeting all three validation constraints and the separate one-percentage-point held-out test accuracy floor.
 
@@ -80,11 +94,11 @@ All stochastic methods share one frozen checkpoint, fixed stratified splits, and
 - `src/snn_eval.py` — SNN models, fixed data splits, exact pre-scoring batch-wise firing-rate screen, and SOP counters
 - `src/train_networks.py` — One network per seed with a fixed recipe
 - `src/run_benchmark.py` — Resumable benchmark runner with data/code protocol hashing and surrogate-gradient threshold comparator
-- `src/study_report.py` — Tables, paired tests and figures of the ten-network benchmark
+- `src/study_report.py` — Tables, paired tests and figures of the thirty-network benchmark
 - `src/benchmark_report.py`, `src/plot_results.py` — Tables and figures of the archived single-network results
 - `src/statsutil.py` — Exact Wilcoxon signed-rank and Holm step-down statistical utilities
 - `tests/` — Unit tests for the optimizer, firing-rate screen, statistical reporter, and resumable runner
-- `notebooks/benchmark.ipynb` — Kaggle notebook of the ten-network benchmark
+- `notebooks/benchmark.ipynb` — Kaggle notebook of the thirty-network benchmark
 
 ## Tests and Archived Tables
 

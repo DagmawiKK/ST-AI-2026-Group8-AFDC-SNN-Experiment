@@ -1,11 +1,11 @@
-# Analysis plan of the ten-network benchmark
+# Analysis plan of the thirty-network benchmark
 
 Written on 25 December 2026 and revised on 27 December 2026, before any full run. Nothing below changes after the first full run.
 
 ## Design
 
-- **Networks.** Ten per dataset. Seed *s* trains one network with a fixed recipe and a fixed number of epochs (`src/train_networks.py`); the last epoch is kept. Training seeds start at 1000. Seeds below 1000 and seeds 1090 to 1121 were used while the method was developed and are not part of the study.
-- **Replacement.** A network that starts outside the 2–35 % firing band gives no method a valid start. It is replaced by the next training seed (2000 + *s*, 3000 + *s*, …) before any search runs, and the training seed used is reported. No network is left out for any other reason.
+- **Networks.** Thirty per dataset, so every method has 30 independent runs. Seed *s* trains one network with a fixed recipe and a fixed number of epochs (`src/train_networks.py`); the last epoch is kept. Training seeds are 1200 to 1229. Seeds below 1000, 1000 and 1090 to 1121 were used while the method was developed and are not part of the study; the pilot uses 900 and 901.
+- **Replacement.** A network that starts outside the 2–35 % firing band gives no method a valid start. It is replaced by the training seed 1000 higher (2200 + *s*, 3200 + *s*, …) before any search runs, and the training seed used is reported. No network is left out for any other reason.
 - **Freezing.** Weights and batch normalization are fixed after training. A search changes one threshold and one leak per layer.
 - **Budget.** 620 tries per method and network. Rejected tries and gradient updates count.
 - **Limits.** Validation accuracy at most one point below the start, every layer's firing rate within 2–35 %, and the SOP budget (0.75 of the start on N-MNIST and Fashion-MNIST, 0.80 on SHD and DVS128).
@@ -32,11 +32,12 @@ Settings of the foresight: 40 nearest tries and ridge 0.001 for the accuracy cou
 1. **Tries to goal (primary).** Tries until a method's best limit-keeping saving is within one point of standard PSO's final saving on the same network. A run that never gets there is charged 1240 tries. The energy of tries that break the accuracy floor or the firing band does not count.
 2. **Saving on validation** after 100, 200 and 620 tries, and its average over the search.
 3. **Energy saved and accuracy lost on unseen clips**, and the number of runs that lose more than one point there.
-4. Limits kept, worst accuracy loss, saving with the input layer included, and computing time. Descriptive only. Speed is claimed in tries, never in seconds.
+4. **Fitness** for comparison with other optimization papers: energy left on validation in percent of the start, counting only tries that keep the accuracy floor and the firing band. The true optimum is unknown, so the optimality gap is measured to the best answer any method found on the same network.
+5. Limits kept, worst accuracy loss, saving with the input layer included, and computing time. Descriptive only. Speed is claimed in tries, never in seconds.
 
 ## Tests
 
-Paired two-sided Wilcoxon signed-rank tests over the ten networks, AFDC against every other method, on tries to goal, final validation saving, unseen saving and unseen accuracy loss. Holm correction within each group of methods and each measure. Effect size: rank-biserial correlation. Every comparison is reported, including losses.
+Paired two-sided Wilcoxon signed-rank tests over the thirty networks, AFDC against every other method, on tries to goal, final validation saving, unseen saving and unseen accuracy loss. Holm correction within each group of methods and each measure. Effect size: rank-biserial correlation. Every comparison is reported, including losses.
 
 ## Changes after the first pilot
 
@@ -51,7 +52,7 @@ The version planned on 25 December used a feasibility-driven mutation step. It w
 
 1. **Evidence.** Two tests with rules written down in advance, on networks outside the study. In the first, on 8 networks each of N-MNIST and SHD, foresight from clip votes alone passed on SHD and failed on N-MNIST. The present version, with both memories, was chosen on those networks. In the second, on 8 new networks each of N-MNIST and SHD and 4 of DVS128, it needed 5.2, 3.6 and 6.0 times fewer tries than PSO and 7.8, 8.8 and 7.6 times fewer than DE. After the first test the pass mark was lowered from 2 to 1.5 times fewer tries, against PSO and DE only.
 2. **Not explained by evolution alone.** With the same foresight, random children around the best agent were as fast on N-MNIST and 1.2 times slower on SHD, and PSO was faster on SHD. These controls are part of the study.
-3. **Seen before.** The first network of the study (training seed 1000) was used in pilots of the replaced version on N-MNIST and DVS128. No result of them is used.
+3. **Larger and unseen.** The study was planned with ten networks from training seed 1000. That seed was used in pilots of the replaced version, and the course assignment behind this paper asks for thirty independent runs. It now has thirty networks from training seed 1200, on which no search ever ran.
 
 ## What would count against the method
 

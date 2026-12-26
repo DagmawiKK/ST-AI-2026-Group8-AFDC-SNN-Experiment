@@ -1,10 +1,12 @@
 """Exercise the actual screened runner without downloading any datasets."""
 import gzip
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -77,10 +79,10 @@ class TestPhase2Run(unittest.TestCase):
         x, y = toy().fit
         splits = (x, y), (x[:4], y[:4]), (x[4:], y[4:])
 
-        def network(name, splits, seed, folder, device):
+        def network(name, splits, seed, folder, device, first_seed=1200):
             bench = toy()
             bench.model.gain.data += 0.01 * seed
-            return bench, 1000 + seed
+            return bench, first_seed + seed
 
         with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.AFDCConfig", return_value=small), \
                 patch.dict("run_benchmark.BUDGETS", toy=0.75), patch("run_benchmark.print_report"), \
@@ -113,3 +115,11 @@ class TestPhase2Run(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Protocol changed"):
                 run_suite("toy", splits, tmp, cpu, seed_limit=2)
             self.assertEqual(saved, json.loads(path.read_text()))
+
+            output = io.StringIO()
+            with patch("run_benchmark.train_network", return_value=toy().model), redirect_stdout(output):
+                run_suite("toy", splits, Path(tmp) / "pilot", cpu, pilot=True)
+            pilot = json.loads((Path(tmp) / "pilot/toy_results.json").read_text())
+            self.assertEqual([n["train_seed"] for n in pilot["networks"].values()], [900, 901])  # not in the study
+            self.assertEqual(len(pilot["rows"]), 2 * len(ARMS))
+            self.assertIn("training identical, afdc identical, bo identical, sg_threshold identical", output.getvalue())
