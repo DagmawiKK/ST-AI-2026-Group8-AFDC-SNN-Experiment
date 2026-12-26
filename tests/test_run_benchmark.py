@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -14,12 +15,13 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from snn_eval import Benchmark, digest_tensors
-from run_benchmark import CORE, run_arm, run_suite
+from run_benchmark import ARMS, Ledger, _keep_floor, run_arm, run_suite
 from torch_conv import lif_sequence
 
 
 class _ToySNN(nn.Module):
     neurons = (2,)
+    classes, steps, input_fanout = 2, 10, 3
 
     def __init__(self):
         super().__init__()
@@ -41,6 +43,17 @@ def toy():
 
 
 class TestPhase2Run(unittest.TestCase):
+    def test_returned_answer_is_the_cheapest_try_that_keeps_the_floor(self):
+        cfg = AFDCConfig(sop_budget_ratio=0.5)
+        ledger = Ledger(SimpleNamespace(n_val=1000), cfg)
+        tries = [(900, 1000.0), (890, 700.0), (889, 600.0), (895, 800.0)]  # start, best allowed, below floor, dearer
+        ledger.scored = [(np.full(2, i / 10), (100, correct, sop, [0.1])) for i, (correct, sop) in enumerate(tries)]
+        result = SimpleNamespace(b_sop=500.0, eps_final=0.0)
+        _keep_floor(result, ledger)
+        self.assertEqual((result.z.tolist(), result.correct, result.sop), ([0.1, 0.1], 890, 700.0))
+        self.assertTrue(result.acc_floor_held and result.hom_held)
+        self.assertFalse(result.sop_budget_held or result.feasible)  # an energy limit out of reach stays visible
+
     def test_threshold_arm_charges_fit_and_validation_and_freezes_checkpoint(self):
         bench = toy()
         before = digest_tensors(bench.model.state_dict().values())
@@ -59,31 +72,44 @@ class TestPhase2Run(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "budget"):
             ledger.evaluate(np.full(2, .5))
 
-    def test_run_roundtrip_and_changed_protocol_cannot_resume(self):
-        bench = toy()
+    def test_every_seed_gets_its_own_network_and_an_interrupted_run_continues(self):
         small = AFDCConfig(n_agents=4, n_generations=1)
-        with tempfile.TemporaryDirectory() as tmp, patch.dict("run_benchmark.DATASETS", toy=("toy", 4, 2)), \
-                patch("run_benchmark.AFDCConfig", return_value=small):
+        x, y = toy().fit
+        splits = (x, y), (x[:4], y[:4]), (x[4:], y[4:])
+
+        def network(name, splits, seed, folder, device):
+            bench = toy()
+            bench.model.gain.data += 0.01 * seed
+            return bench, 1000 + seed
+
+        with tempfile.TemporaryDirectory() as tmp, patch("run_benchmark.AFDCConfig", return_value=small), \
+                patch.dict("run_benchmark.BUDGETS", toy=0.75), patch("run_benchmark.print_report"), \
+                patch("run_benchmark.get_benchmark", side_effect=network) as trained:
+            cpu = torch.device("cpu")
             path = Path(tmp) / "toy_results.json"
-            run_suite(bench, tmp, seed_limit=1)
+            run_suite("toy", splits, tmp, cpu, seed_limit=1)
+            run_suite("toy", splits, tmp, cpu, seed_limit=2)
+            self.assertEqual([c.args[2] for c in trained.call_args_list], [0, 1])  # seed 0 is not repeated
             saved = json.loads(path.read_text())
-            self.assertEqual({r["method"] for r in saved["rows"]}, set(CORE))
+            self.assertEqual([(r["seed"], r["method"]) for r in saved["rows"]], [(s, m) for s in (0, 1) for m in ARMS])
+            self.assertNotEqual(saved["networks"]["0"]["weights"], saved["networks"]["1"]["weights"])
+            # 20 input spikes per clip, three synapses each, on top of the counted internal SOPs.
+            network0 = saved["networks"]["0"]
+            self.assertAlmostEqual(network0["val_total_sop_per_sample"] - network0["val_sop_per_sample"], 60)
             for row in saved["rows"]:
                 with gzip.open(Path(tmp) / row["trace"]) as f:
                     events = json.load(f)["records"]
-                self.assertEqual(len(events), 8)
+                self.assertEqual((len(events), len(row["curve_saving"])), (8, 8))
+                self.assertEqual(row["curve_saving"], sorted(row["curve_saving"]))
                 self.assertEqual(sum(e["examples"] for e in events), row["forward_units"])
-                self.assertEqual(row["curve_sop"][-1], row["val_sop_per_sample"])
                 self.assertTrue(all("sop" not in e for e in events if e["status"] == "RATE_REJECTED"))
-            with patch("run_benchmark.run_arm", side_effect=AssertionError("Unexpected repeat")):
-                run_suite(bench, tmp, seed_limit=1)
             trace = Path(tmp) / saved["rows"][0]["trace"]
             original = trace.read_bytes()
             trace.write_bytes(original[:20])
-            with self.assertRaisesRegex(ValueError, "matching audit log"):
-                run_suite(bench, tmp, seed_limit=1)
+            with self.assertRaisesRegex(ValueError, "audit log"):
+                run_suite("toy", splits, tmp, cpu, seed_limit=2)
             trace.write_bytes(original)
-            bench.fit[0][0, 0, 0] += .001
+            x[0, 0, 0] += .001
             with self.assertRaisesRegex(ValueError, "Protocol changed"):
-                run_suite(bench, tmp, seed_limit=1)
+                run_suite("toy", splits, tmp, cpu, seed_limit=2)
             self.assertEqual(saved, json.loads(path.read_text()))

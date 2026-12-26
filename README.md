@@ -5,7 +5,59 @@ Adaptive Feasibility-Driven Calibration (AFDC) is a derivative-free, post-traini
 - **Full Paper (Springer Nature):** [`docs/AFDC_Full_Paper_SpringerNature.pdf`](docs/AFDC_Full_Paper_SpringerNature.pdf)
 - **Editable Overleaf Bundle:** [`docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip`](docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip)
 
-## Summary of Main Results
+## Foresight
+
+AFDC is a differential evolution. With $b$ the best agent, every agent $z$ forms one child with **every** pair $(a, c)$ of other agents,
+
+$$m = z + F_t\,(b - z) + F_t\,(a - c),$$
+
+followed by layer-paired crossover. Before any child is tried, its result is forecast from what the earlier tries measured:
+
+- **right answers**, from two memories: the class votes of all tries, clip by clip, and the accuracy counts of the 40 nearest tries. Each memory is corrected by its mean miss on the last 20 children and trusted as much as it was exact on them;
+- **energy and firing rates** of every layer, as straight lines on a log scale.
+
+Only the child with the largest *forecast energy saving × chance to hold the accuracy floor* gets a real try. Foresight needs no gradient, no weight change and no extra network run. It is one file, [`src/foresight.py`](src/foresight.py).
+
+Selection uses the accuracy floor and the firing band. Energy is what AFDC minimizes; whether the SOP budget is met is reported for every answer.
+
+## Ten-Network Benchmark
+
+Every seed trains its own network, freezes it, and gives each of 12 methods the same 620 tries. Datasets: N-MNIST, SHD, DVS128 Gesture and, last, Fashion-MNIST. Methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
+
+### On a server
+
+One script downloads the official files with `curl`, checks them, builds the data, trains the networks, runs every method and makes the tables:
+
+```bash
+nohup bash run_server.sh > run.log 2>&1 &   # everything; follow it with: tail -f run.log
+SEEDS=1 bash run_server.sh nmnist           # pilot: first network only
+bash run_server.sh shd dvs128               # only some datasets
+```
+
+It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for DVS128 and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time: the same command resumes downloads and keeps finished networks and searches. Results of different code, data, library versions or GPU types are never mixed.
+
+### Step by step
+
+```bash
+python3 src/data.py nmnist --raw FOLDER             # build the data once from the official files
+python3 src/run_benchmark.py nmnist --train         # train and check the networks; no search
+python3 src/run_benchmark.py nmnist --seed-limit 1  # first network, all methods
+python3 src/run_benchmark.py nmnist                 # all ten; continues where it stopped
+python3 src/study_report.py                         # tables, tests and figures
+```
+
+On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every split is built from the official recordings:
+
+| Dataset | Official files | Fit / validation / test | Input |
+|---|---|---|---|
+| [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 x 30 ms, 17 x 17 x 2, on/off |
+| [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels, log counts |
+| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2, log counts |
+| Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
+
+## Archived Single-Network Results
+
+These results are from the first version of the paper: one fixed network per dataset and AFDC without foresight (`no_foresight` in the new benchmark). Their DVS128 data had on/off frames that ended after six seconds and validation clips from the same recordings as the training clips, so they are not comparable with the ten-network benchmark.
 
 All stochastic methods share one frozen checkpoint, fixed stratified splits, and an identical 620-slot forward-simulation budget per seed (30 seeds on N-MNIST; 15 seeds on Fashion-MNIST and DVS128 Gesture). **Both** counts the same seeds meeting all three validation constraints and the separate one-percentage-point held-out test accuracy floor.
 
@@ -21,16 +73,20 @@ All stochastic methods share one frozen checkpoint, fixed stratified splits, and
 
 ## Repository Layout
 
-- `src/afdc_optimizer.py` — From-scratch NumPy AFDC engine, Deb feasibility rules, and derivative-free baselines (Standard DE, PSO, Constrained BO, and ablations)
-- `src/snn_eval.py` — Frozen forward SNN models, exact pre-scoring batch-wise firing-rate screen, and SOP counters
-- `src/run_benchmark.py` — Resumable benchmark runner with dataset/checkpoint/code protocol hashing and surrogate-gradient threshold comparator
-- `src/benchmark_report.py` — Paired Wilcoxon signed-rank tests, Holm–Bonferroni corrections, and summary tables
-- `src/plot_results.py` — Publication vector figure generator (`figures/pareto_fronts.pdf`, `figures/ablation_comparison.pdf`, `figures/convergence.pdf`)
+- `run_server.sh` — Download, build, train, run and report with one command
+- `src/foresight.py` — AFDC with foresight, and the same foresight inside DE, PSO and random search
+- `src/afdc_optimizer.py` — First version of AFDC, Deb feasibility rules, and derivative-free baselines (Standard DE, PSO, Constrained BO)
+- `src/feasibility_step.py` — Local least-squares fit used by foresight, and an earlier mutation step that is no longer part of the benchmark
+- `src/snn_eval.py` — SNN models, fixed data splits, exact pre-scoring batch-wise firing-rate screen, and SOP counters
+- `src/train_networks.py` — One network per seed with a fixed recipe
+- `src/run_benchmark.py` — Resumable benchmark runner with data/code protocol hashing and surrogate-gradient threshold comparator
+- `src/study_report.py` — Tables, paired tests and figures of the ten-network benchmark
+- `src/benchmark_report.py`, `src/plot_results.py` — Tables and figures of the archived single-network results
 - `src/statsutil.py` — Exact Wilcoxon signed-rank and Holm step-down statistical utilities
 - `tests/` — Unit tests for the optimizer, firing-rate screen, statistical reporter, and resumable runner
-- `notebooks/` — Kaggle/GPU benchmark notebooks (`benchmark_dvs128.ipynb`, `benchmark_fmnist_and_nmnist.ipynb`)
+- `notebooks/benchmark.ipynb` — Kaggle notebook of the ten-network benchmark
 
-## Quick Verification & Analysis
+## Tests and Archived Tables
 
 Run from the repository root (Python 3.12; install a CUDA-compatible PyTorch/torchvision build on GPU machines):
 
@@ -42,29 +98,3 @@ python3 -m unittest discover -s tests -v
 python3 src/benchmark_report.py --results-dir results/benchmark
 python3 src/plot_results.py --results-dir results/benchmark --fig-dir figures
 ```
-
-## Re-Running the Full Benchmark Suite
-
-### 1. Prepare Datasets & Checkpoints
-
-- **N-MNIST:** 54,001 fit / 5,999 validation / 10,000 test (`10 x 30 ms`, `17 x 17 x 2` binary occupancy).
-- **Fashion-MNIST:** 54,000 fit / 1,000 validation (100 per class) / 10,000 test. Place weights at `models/fashion_snn.pt` (or pass `--train-fashion` once during verification to train and save the frozen 8-epoch checkpoint).
-- **DVS128 Gesture:** 967 fit / 110 validation / 264 test (`10 x 600 ms`, `64 x 64 x 2` binary occupancy), using `models/conv_dvs.pt`.
-
-For preprocessed event datasets, supply all six arrays (`train_frames.npy`, `train_labels.npy`, `train_idx.npy`, `val_idx.npy`, `test_frames.npy`, `test_labels.npy`) prefixed by `nmnist_` or `dvs_`.
-
-### 2. Verify and Run
-
-```bash
-python3 src/run_benchmark.py nmnist --verify
-python3 src/run_benchmark.py fmnist --verify   # add --train-fashion on first setup if checkpoint is missing
-python3 src/run_benchmark.py dvs128 --verify
-
-python3 src/run_benchmark.py nmnist
-python3 src/run_benchmark.py fmnist
-python3 src/run_benchmark.py dvs128
-```
-
-Verification checks cached vs. uncached validation counts (expect 5,691/5,999 on N-MNIST, 888/1,000 on Fashion-MNIST, and 98/110 on DVS128 Gesture). Runs are checkpointed after each method/seed pair and guarded by a protocol hash (`5fbb807129cb` on N-MNIST, `b49e4e269e0b` on Fashion-MNIST, `d40fd8787dd0` on DVS128 Gesture).
-
-For Kaggle GPU execution, attach the unpacked repository and six-file event datasets and run [`notebooks/benchmark_fmnist_and_nmnist.ipynb`](notebooks/benchmark_fmnist_and_nmnist.ipynb) or [`notebooks/benchmark_dvs128.ipynb`](notebooks/benchmark_dvs128.ipynb).

@@ -27,9 +27,15 @@ data/*.zip
 data/*.tar.gz
 data/nmnist/
 data/dvs/
+data/raw/
+data/processed/.*.built
 
 # Pre-binned frame tensors. Split indices, labels, and metadata stay in git.
 data/processed/*_frames.npy
+data/processed/*.npz
+
+# Folders to upload to Kaggle, made from src/ and data/processed/.
+upload/
 
 # Extracted Overleaf folder. The zip in docs/ is the committed upload.
 docs/Overleaf_Sections_3_4_Submission/
