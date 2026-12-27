@@ -137,7 +137,7 @@ class TestPhase2Run(unittest.TestCase):
             self.assertEqual(new["earlier_protocol_ids"], [old["protocol_id"]])
             self.assertEqual({r["code"] for r in new["rows"]}, {old["manifest"]["code"], new["manifest"]["code"]})
             other = toy()
-            other.model.gain += 1.0
+            other.cached = torch.zeros_like(other.cached)  # no input, so no spikes: every saved try had some
             with self.assertRaisesRegex(ValueError, "no longer gives the saved numbers"):
                 _check_saved_tries(other, AFDCConfig(), old["rows"], Path(tmp))
 
