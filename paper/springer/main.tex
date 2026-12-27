@@ -1,0 +1,85 @@
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+%%%% Standard Springer Nature Packages
+\usepackage{graphicx}%
+\usepackage{multirow}%
+\usepackage{amsmath,amssymb,amsfonts,mathtools}%
+\usepackage{amsthm}%
+\usepackage{mathrsfs}%
+\usepackage[title]{appendix}%
+\usepackage{xcolor}%
+\usepackage{textcomp}%
+\usepackage{manyfoot}%
+\usepackage{booktabs}%
+\usepackage{algorithm}%
+\usepackage{algorithmicx}%
+\usepackage{algpseudocode}%
+\usepackage{listings}%
+
+%%%% Additional Packages Needed by Sections 2--5
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{pifont}
+\usepackage{enumitem}
+\usepackage{xurl}
+\usepackage{tikz}
+\usepackage{placeins}
+\usetikzlibrary{positioning,arrows.meta}
+
+\newcommand{\cmark}{\ding{51}}
+\newcommand{\xmark}{\ding{55}}
+\DeclareMathOperator{\Clip}{clip}
+\newcommand{\ckpt}{\mathrm{ckpt}}
+\newcommand{\evalcost}{C_{\mathrm{eval}}}
+\newcommand{\Dval}{D_{\mathrm{val}}}
+\newcommand{\Tsim}{T_{\mathrm{sim}}}
+\newcommand{\Bsop}{B_{\mathrm{SOP}}}
+\makeatletter
+\newcommand{\tablerows}[1]{\@@input tables/#1.tex } % rows written by make_tables.py
+\makeatother
+
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+\setlist[enumerate]{itemsep=0.25em,topsep=0.3em}
+\setlist[itemize]{itemsep=0.2em,topsep=0.3em}
+\emergencystretch=1.8em
+
+\raggedbottom
+
+\begin{document}
+
+\title[Post-Training Calibration of SNN Thresholds and Leak]{Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak}
+
+\author[1]{\fnm{Feven} \sur{Issayas}}
+\author[1]{\fnm{Abel} \sur{Tesfa}}
+\author[1]{\fnm{Abenezer} \sur{Solomon}}
+\author[1]{\fnm{Dagmawi} \sur{Kassa}}
+\author[1]{\fnm{Eyasu} \sur{Getaneh}}
+\author[1]{\fnm{Tsedeke} \sur{Techane}}
+
+\affil[1]{\orgdiv{School of Information Technology and Engineering}, \orgname{Addis Ababa University}, \orgaddress{\city{Addis Ababa}, \country{Ethiopia}}}
+
+\abstract{In a spiking neural network, every spike triggers one addition at each connection it reaches, called a synaptic operation, so fewer spikes mean less work. Raising thresholds alone can silence a layer, and learning thresholds and leak jointly changes the weights. We propose Adaptive Feasibility-Driven Calibration (AFDC), which tunes one threshold and one leak per layer of a trained network with frozen weights. AFDC is a differential evolution search with foresight: it forecasts 342 possible children per agent from earlier evaluations and runs the network only for the most promising one. We compared it with differential evolution, particle swarm optimization, Bayesian optimization and CMA-ES on ten networks from N-MNIST, Spiking Heidelberg Digits (SHD), DVS128 Gesture and Fashion-MNIST, allowing a loss of one percentage point on validation data. AFDC reached the target saving with the fewest median evaluations on all ten networks, 1.3 to 5.8 times fewer than the fastest rival. After 100 of 620 evaluations it had 83--102\% of the best rival's final saving. It removed 12--26\% of the internal operations on N-MNIST, 14--21\% on SHD, 47\% on DVS128 Gesture and 25--28\% on Fashion-MNIST (1--3\%, 8--12\%, 42\% and 19--23\% with the input layer counted). On average it saved 1.7 to 3.5 points more than each rival, at 0.6 to 0.8 points more accuracy lost on test data. Ablations trace the speed to foresight, which works with different mutation operators. AFDC makes calibration practical when few evaluations are affordable; the calibrated network should be checked on separate data before deployment.}
+
+\keywords{Spiking neural networks, post-training calibration, differential evolution, surrogate-assisted optimization, synaptic operations, neuromorphic computing}
+
+\maketitle
+
+\input{section1}
+\input{section2}
+\input{section3}
+\input{section4}
+\input{section5}
+
+\backmatter
+
+\bmhead{Declarations}
+\noindent\textbf{Funding:} This research received no external funding.\\
+\textbf{Competing Interests:} The authors declare no competing financial or non-financial interests.\\
+\textbf{Data and Code Availability:} All benchmark datasets (N-MNIST, SHD, DVS128 Gesture and Fashion-MNIST) are publicly available. The implementation and the analysis plan are in the project repository (Section~\ref{sec:reproduction}); the logs of all searches are available upon request.
+
+\input{appendix}
+
+\bibliography{references}
+
+\end{document}

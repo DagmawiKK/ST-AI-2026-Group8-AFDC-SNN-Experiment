@@ -1,6 +1,6 @@
 # Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Code, trained networks and results of the paper: [`docs/AFDC_Full_Paper_IEEEAccess.pdf`](docs/AFDC_Full_Paper_IEEEAccess.pdf)
+Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE Access](paper/AFDC_IEEE_Access.pdf) and [Springer Nature](paper/AFDC_Springer.pdf).
 
 Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
@@ -58,6 +58,8 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 | `src/study_report.py`, `src/statsutil.py` | Tables, paired tests and figures |
 | `results/study/*_results.json` | Every search: settings found, accuracy, SOPs, saving after every evaluation |
 | `results/study/networks/` | The trained networks; the number is the training seed |
+| `paper/ieee/`, `paper/springer/` | LaTeX sources, references, tables and figures of the paper |
+| `paper/make_tables.py` | Writes every results table and figure of the paper from `results/study/` |
 | `tests/` | Unit tests |
 
 The results files are named `<dataset>_<part>_results.json`: no part for the main comparison on network 1, `net2` and `net3` for the other networks, `floor0.5` and `floor2` for other accuracy floors, `budget0.6` and `budget0.9` for other SOP budgets, `noband` for AFDC without the firing-rate band. The logs of the single evaluations (96 MB) are available upon request; every search holds the checksum of its log.
@@ -70,9 +72,12 @@ The tables and figures from the saved results, and the unit tests (Python 3.10 o
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-python3 src/study_report.py
+python3 src/study_report.py       # report and figures of the study
+python3 paper/make_tables.py      # tables and figures of the paper
 python3 -m unittest discover -s tests
 ```
+
+To compile the paper, add the files of the publisher's LaTeX template (IEEE Access, or Springer Nature `sn-jnl`) to its folder.
 
 The whole study from the official data. Move `results/study/` to another place first, because finished searches are only continued together with their logs:
 
