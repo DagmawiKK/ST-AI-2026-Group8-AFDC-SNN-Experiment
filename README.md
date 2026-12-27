@@ -1,6 +1,6 @@
-# AFDC: Adaptive Feasibility-Driven Calibration of Spiking Neural Network Thresholds and Leak
+# Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Adaptive Feasibility-Driven Calibration (AFDC) is a derivative-free, post-training calibration engine that jointly tunes each spiking layer's firing threshold ($\vartheta_\ell$) and membrane retention factor ($\beta_\ell$) while keeping all trained synaptic weights frozen. AFDC minimizes internal synaptic operations (SOPs) under three explicit constraints: a fixed one-percentage-point validation accuracy drop floor, an exponentially decaying tolerance on SOP budget excess, and a pre-scoring layer-wise firing-rate homeostasis screen in $[0.02, 0.35]$.
+Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%. It is a differential evolution with *foresight*: 342 possible children per agent are forecast from the earlier evaluations, and only the most promising one is run on the network.
 
 - **Full Paper (Springer Nature):** [`docs/AFDC_Full_Paper_SpringerNature.pdf`](docs/AFDC_Full_Paper_SpringerNature.pdf)
 - **Editable Overleaf Bundle:** [`docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip`](docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip)
