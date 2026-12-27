@@ -1,6 +1,6 @@
 # Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE](paper/AFDC_IEEE.pdf) and [Springer Nature](paper/AFDC_Springer.pdf).
+Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE](docs/AFDC_Paper_IEEE.pdf) ([Overleaf package](docs/AFDC_Paper_IEEE_Overleaf.zip)) and [Springer Nature](docs/AFDC_Paper_Springer.pdf) ([Overleaf package](docs/AFDC_Paper_Springer_Overleaf.zip)).
 
 Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
@@ -58,6 +58,7 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 | `src/study_report.py`, `src/statsutil.py` | Tables, paired tests and figures |
 | `results/study/*_results.json` | Every search: settings found, accuracy, SOPs, saving after every evaluation |
 | `results/study/networks/` | The trained networks; the number is the training seed |
+| `docs/` | The paper in both layouts with Overleaf packages, and the early drafts of Sections 3 and 4 |
 | `paper/ieee/`, `paper/springer/` | LaTeX sources, references, tables and figures of the paper |
 | `paper/make_tables.py` | Writes every results table and figure of the paper from `results/study/` |
 | `tests/` | Unit tests |
