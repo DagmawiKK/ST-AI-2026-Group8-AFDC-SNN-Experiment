@@ -1,30 +1,66 @@
-# IEEE Access version: what differs from the Springer version
+# Changes of the paper
 
-The Springer version (`AFDC_Full_Paper_SpringerNature.pdf`) was not changed. The IEEE version (`AFDC_Full_Paper_IEEEAccess.pdf`) is a second version with the same text, numbers, captions and references. A word-by-word comparison shows only the differences below.
+## IEEE version: what differs from the Springer version
 
-## Words
+`AFDC_Paper_IEEE.pdf` has the same text, numbers, captions and 41 references as the Springer version (`AFDC_Full_Paper_SpringerNature.pdf`). A word-by-word comparison finds only the points below. The changes of the text since the last version on this branch follow below.
 
-| Place | Springer version | IEEE version | Why |
-|---|---|---|---|
-| Section I, first paragraph | Spiking Heidelberg Digits | Spiking Heidelberg Digits (SHD) | The checklist asks for every abbreviation to be defined in the text |
-| Section I, contributions | CMA-ES | the covariance matrix adaptation evolution strategy (CMA-ES) | same |
-| Section IV-B | NSGA-II | The nondominated sorting genetic algorithm II (NSGA-II) | same |
-| Whole text | Figure 2 | Fig. 2 | IEEE rule, also at the start of a sentence |
-| Table 2 | Eq. (12) | Equation (12) | IEEE rule at the start of a sentence |
-| Section III-D | Section 2 | Section II | IEEE numbers sections with Roman numerals |
-| Reference 36 | Fashion-MNIST, 2017 | the same with arXiv:1708.07747 | The IEEE style did not print the arXiv number |
+| Place | Springer version | IEEE version |
+|---|---|---|
+| Layout | Springer Nature `sn-jnl`, 32 pages | standard IEEE two-column layout (`IEEEtran`, conference), 15 pages, the layout of Perdigao et al. (ICIST 2026) |
+| Authors | one shared affiliation | one block per author, corresponding author as a note on the first page |
+| Section numbers | 3.2 | III-B, same headings in the same order |
+| Tables | Table 1; the table of the appendix is Table A1 | TABLE I, bold column heads; the table of the appendix is TABLE XV |
+| Figures | Figure 2 | Fig. 2, Times letters |
+| References | full names | IEEE style: abbreviated names, place, month, DOI |
+| Funding, competing interests | in the declarations | not part of this layout |
 
-## Layout
+`AFDC_Full_Paper_IEEEAccess.pdf` has the same text in the IEEE Access journal template (16 pages), for a submission there. It still needs biographies.
 
-- Official IEEE Access template (29 April 2024), two columns, 17 pages. The journal recommends fewer than 20.
-- Bold paragraph titles are now numbered subsections, because the template has no such titles.
-- Equations 8, 14 and 19 are split over two lines to fit a column.
-- Tables fit one or two columns and stand close to their text. Tables 1 to 15 keep their numbers; the appendix table is Table 16 instead of A1.
-- Fig. 1 is a separate file (`figures/pipeline.pdf`, source next to it). Figs. 2 to 4 show the same data in Arial, which IEEE accepts.
-- Keywords are in alphabetical order.
-- Funding stands in the footnote on page 1. Data availability and competing interests stand before the references.
-- `biographies.tex` (in the zip) is new: the journal requires a short biography of every author. It holds only name and affiliation so far.
+## Changes since the last version
 
-## Rebuild
+### References checked against the official records (27 December 2026)
 
-`pdflatex main`, `bibtex main`, `pdflatex main` twice, or upload `AFDC_Full_Paper_IEEEAccess_Overleaf.zip` to Overleaf (compiler: pdfLaTeX).
+Every cited reference was compared with its Crossref record; the ones without a DOI with the proceedings or arXiv. Corrected:
+
+| Reference | Before | After |
+|---|---|---|
+| `gelbart2014` | arXiv:1403.5607 | Proceedings of the 30th Conference on Uncertainty in Artificial Intelligence (UAI), pp. 250-259 |
+| `hansen2001` (new, CMA-ES) | only the arXiv tutorial was cited | Hansen and Ostermeier, Evolutionary Computation 9(2), 159-195, 2001. The tutorial (`hansen2016`) stays as the source of the default settings |
+| `fang2021plif` | pp. 2661-2671 | pp. 2641-2651 |
+| `hassan2024` | Hassan, A. | Hasssan, A. (the spelling in the author's publications) |
+| `zhang2025dalif`, `zhao2025threshold` | no pages | pp. 1-5, pp. 1-10 |
+| `baronig2025`, `hirano2026`, `shen2023eslsnns` | no issue number | issue 1 |
+| `abdennadher2025lightsnn`, `sun2025ilif`, `zhang2025dalif`, `zhao2025threshold`, `akremi2026dynamic`, `aliyev2026surrogates`, `hao2023iclr`, `shen2023eslsnns` | database names of the conferences | official names |
+| Titles | mixed capitals ("for Event-Based vision") | uniform |
+
+Two arXiv references remain, `xiao2017` (Fashion-MNIST) and `hansen2016`: no other publication of them was found. Section 4: "CMA-ES [hansen2016] runs with its default settings" is now "CMA-ES [hansen2001] runs with its default settings [hansen2016]". The ten entries that are not cited were removed from `references.bib`. The paper now has 41 references.
+
+### Line-by-line review (27 December 2026)
+
+No result changed. Decisions of the authors: DVS128 Gesture is described with its one network, and AFDC always means the method with foresight.
+
+**Citations.** Both papers were read in full.
+
+| Reference | Before | After |
+|---|---|---|
+| Perdigao et al. (`perdigao2026posttraining`) | "scales thresholds", judged from the abstract | one factor between 0.5 and 1 for all thresholds, to restore spiking on the Speck chip, whose neurons have no leak; note "a" under Table 1 removed |
+| Wang et al. (`wang2025aaai`) | named for one part only | layer-wise threshold ratios of a converted network that minimize energy under a preset limit on the change of the output; no leak; layers treated as independent. New row in Table 1 |
+| Horowitz (`horowitz2014`) | general statement | an accumulate costs about a fifth of a multiply-accumulate in 45 nm |
+
+**Structure.** "Experimental Evaluation" is now two sections, "Experimental Setup" (with Reproducibility) and "Results and Discussion". Shorter headings: Methodology, Problem Formulation, Generating Children, Complexity, Numerical Example, Algorithm. The introduction groups earlier methods into three groups and says what each leaves open.
+
+**Removed.** Table 2 (properties of the method, a repetition), the screening example, the floating-point guard, the comparison with our own Bayesian optimizer's complexity, "Why foresight helps", "Saving and accuracy", protocol identifiers, the number of screened studies, attempts with further DVS128 networks, the words "first version" and "no evolution".
+
+**Moved.** SOP budget from the constraints of AFDC (which does not use it) to the comparison methods. Silent single neurons and the number of networks with a significantly larger loss to Limitations.
+
+**Added.** How every method starts its search (IV-B). The mean differences without DVS128 Gesture: 2.5, 1.2, 2.1 and 0.9 points (V-B). The methods in each Holm group by name. Which analyses were added after the first results, in one place (IV-B).
+
+**Corrected.** "1.3 to 5.8 times fewer than the fastest rival" is now "the fastest rival needed 1.3 to 5.8 times as many". Deb's rules against the static penalty: significant on N-MNIST and Fashion-MNIST, not on the other two. Data statement: code, networks and results of all 1,675 searches are in the repository; the analysis plan and the logs of single evaluations upon request.
+
+### Full names, order, e-mail addresses, corresponding author (27 December 2026)
+
+Order as given by the authors: Abel Tesfa Awel, Eyasu Getaneh Ayele, Dagmawi Kassa Kebede, Tsedeke Techane Molla, Feven Issayas Mulugeta, Abenezer Solomon Tibebe, Beakal Gizachew Assefa. Every author has an e-mail address. Corresponding author: Beakal Gizachew Assefa. The page header of the IEEE Access version reads "Awel et al.".
+
+### Springer version brought in line with the IEEE version (27 December 2026)
+
+Presentation only. The contributions are numbered; the bold paragraph titles are now numbered headings, so III-B in the IEEE version is 3.2 here; SHD, CMA-ES and NSGA-II are written out at first use. Bold table heads stay in the IEEE version only, because they make the narrower Springer tables too wide.
