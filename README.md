@@ -76,10 +76,36 @@ Every split is built from the official recordings:
 |---|---|
 | `results/study/<dataset>_results.json` | Every run of the main comparison: settings found, accuracy, energy, saving after every try; code fingerprint, library versions and GPU |
 | `results/study/<dataset>_<part>_results.json` | The same for the smaller parts: `net2`, `net3`, `floor0.5`, `floor2`, `budget0.6`, `budget0.9`, `noband` |
-| `results/study/traces/` | Log of every single try of every run |
+| `results/study/traces/` | Log of every single try of every run. Not in this repository (96 MB); every row of the results files holds the checksum of its log |
 | `results/study/networks/` | The trained networks. Keep them: retraining on another GPU can give slightly different ones |
 | `results/study/report.md` | Tables: fitness, gap to the best known answer, Wilcoxon tests, ablation |
 | `figures/study/` | Convergence curves, boxplots and two more figures as SVG, PDF and PNG |
+
+## Results
+
+1,675 searches on ten trained networks, all on one RTX 3090. Tables with every method, ablation and test are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
+
+Median tries until a search first comes within one point of PSO's final saving (at most 620 tries), and what AFDC's final answer does on unseen clips:
+
+| Dataset | Network | AFDC | DE | PSO | BO | CMA-ES | AFDC: energy saved % | AFDC: accuracy lost (points) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| N-MNIST | 1 | **96** | over 620 | 286 | 296 | 232 | 12.0 | 0.40 |
+| N-MNIST | 2 | **72** | 378 | 291 | 222 | 254 | 26.4 | 0.86 |
+| N-MNIST | 3 | **165** | over 620 | 344 | 282 | 209 | 23.5 | 0.59 |
+| SHD | 1 | **59** | over 620 | 336 | 529 | 451 | 21.0 | 8.23 |
+| SHD | 2 | **50** | 534 | 286 | 362 | 393 | 14.1 | 1.51 |
+| SHD | 3 | **40** | 470 | 326 | 230 | 334 | 16.3 | -0.07 |
+| DVS128 Gesture | 1 | **78** | 539 | 505 | 179 | 364 | 47.1 | 6.09 |
+| Fashion-MNIST | 1 | **151** | over 620 | 376 | 612 | 267 | 28.2 | 2.74 |
+| Fashion-MNIST | 2 | **114** | over 620 | 337 | over 620 | 360 | 28.3 | 3.77 |
+| Fashion-MNIST | 3 | **144** | over 620 | 402 | over 620 | 456 | 25.3 | 2.97 |
+
+- AFDC has the lowest median on all ten networks, significantly lower than all four rivals on seven of them.
+- The accuracy floor of one point holds on validation. On unseen clips the mean loss is above one point on six of the ten networks for AFDC and on five for each of the four rivals; AFDC loses 0.6 to 0.8 points more than they do on average.
+- Energy is an estimate from internal synaptic operations, without the input layer. With it, AFDC saves 1 to 3 % on N-MNIST, 8 to 12 % on SHD, 42 % on DVS128 Gesture and 19 to 23 % on Fashion-MNIST.
+- Two more DVS128 networks are planned ([`docs/analysis_plan.md`](docs/analysis_plan.md)); their searches are not finished.
+
+To run the study yourself, move `results/study/` to another place first: finished searches without their logs are not continued.
 
 ## Archived Results of the First Version
 
