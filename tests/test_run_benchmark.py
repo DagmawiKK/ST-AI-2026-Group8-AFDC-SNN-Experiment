@@ -133,6 +133,12 @@ class TestPhase2Run(unittest.TestCase):
                 row.pop("side_by_side", None), row.pop("elapsed_seconds"), row.pop("trace_sha256")
             self.assertEqual(one, two)
 
+    def test_the_standard_methods_can_run_without_afdc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved, _ = self.run_toy(tmp, rivals=True)
+        rivals = ["standard_de", "pso", "bo", "sg_threshold"]
+        self.assertEqual((saved["manifest"]["methods"], [r["method"] for r in saved["rows"]]), (rivals, rivals))
+
     def test_the_pilot_repeats_searches_and_uses_another_network(self):
         with tempfile.TemporaryDirectory() as tmp:
             pilot, output = self.run_toy(tmp, pilot=True, workers=1)

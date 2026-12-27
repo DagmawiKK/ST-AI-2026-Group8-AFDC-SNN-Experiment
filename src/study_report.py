@@ -12,8 +12,8 @@ import numpy as np
 
 from statsutil import holm, wilcoxon_signed_rank
 
-DATASETS = {"nmnist": "N-MNIST", "dvs128": "DVS128 Gesture", "fmnist": "Fashion-MNIST"}
-SEEDS = {"nmnist": 30, "dvs128": 15, "fmnist": 15}  # planned searches per method, as in the first version of the paper
+DATASETS = {"nmnist": "N-MNIST", "shd": "SHD", "dvs128": "DVS128 Gesture", "fmnist": "Fashion-MNIST"}
+SEEDS = {"nmnist": 30, "shd": 15, "dvs128": 15, "fmnist": 15}  # planned searches per method
 FAMILIES = {
     "Standard methods": ("standard_de", "pso", "bo", "sg_threshold"),
     "AFDC with one part taken out": ("theta_only", "no_pairing", "penalty", "no_foresight", "no_evolution"),
@@ -134,12 +134,15 @@ def print_report(name, state):
         with_input = _mean(r["total"]) if "total" in r else "not counted"
         print(f"| {LABELS[method]} | {early} | {int(r['floor'].sum())}/{len(seeds)} | {int(r['feasible'].sum())}/{len(seeds)} | "
               f"{r['lost'].max():.2f} | {with_input} | {r['seconds'].mean():.0f} |")
-    tests = compare(results) if len(seeds) == total else None
+    with_afdc = "afdc" in results
+    tests = compare(results) if with_afdc and len(seeds) == total else None
     left, gap = fitness(results)
     print("\n| Method | Mean fitness | Standard deviation | Best fitness | Gap to best known % | Against AFDC % | Wilcoxon p |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     for method, values in left.items():
-        against, p = f"{100 * (values.mean() / left['afdc'].mean() - 1):+.2f}", "after all runs"
+        against, p = "-", "-"
+        if with_afdc:
+            against, p = f"{100 * (values.mean() / left['afdc'].mean() - 1):+.2f}", "after all runs"
         if method == "afdc":
             against, p = "reference", "reference"
         elif tests:
@@ -151,7 +154,8 @@ def print_report(name, state):
           "test over search seeds, Holm-corrected.")
     print("Seconds per search are for orientation only: several searches ran at once.")
     if tests is None:
-        print("\nNo significance tests until every planned run is complete.")
+        print("\nNo significance tests until every planned run is complete." if with_afdc else
+              "\nStandard methods only: AFDC has not run here, so there is nothing to test against.")
         return
     print("\nAFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-biserial, 0 to 1). The tests cover "
           "the luck of the search on this one network. They say nothing about other networks.\n")
@@ -197,6 +201,8 @@ def draw_figures(states, folder):
     fig, axes = panels()
     for ax, (name, state) in zip(axes[0], states.items()):
         for method, (color, dash, _) in looks.items():
+            if method not in state["manifest"]["methods"]:
+                continue
             curves = np.array([r["curve_saving"] for r in state["rows"] if r["method"] == method])
             ax.plot(np.arange(1, curves.shape[1] + 1), np.median(curves, axis=0), color=color, linestyle=dash, linewidth=2,
                     label=LABELS[method], zorder=3 if method == "afdc" else 2)
@@ -223,6 +229,8 @@ def draw_figures(states, folder):
     for ax, (name, state) in zip(axes[0], states.items()):
         _, results = collect(name, state)
         for method in ("afdc", "pso", "standard_de"):
+            if method not in results:
+                continue
             color, _, marker = looks[method]
             ax.scatter(results[method]["saved"], results[method]["lost"], s=42, color=color, marker=marker,
                        edgecolors="white", linewidths=1.2, label=LABELS[method])
@@ -232,6 +240,8 @@ def draw_figures(states, folder):
     axes[0, 0].set_ylabel("Accuracy lost on unseen clips (points)\none mark per run")
     finish(fig, "accuracy_by_saving", axes[0, 0])
 
+    if any("afdc" not in state["manifest"]["methods"] for state in states.values()):
+        return
     fig, axes = panels(2)
     for column, (name, state) in enumerate(states.items()):
         rows = [r for r in state["rows"] if r["method"] == "afdc"]

@@ -13,7 +13,7 @@ from snn_eval import NMNIST, digest_tensors, make_benchmark
 from train_networks import RECIPES, get_benchmark, restore, train_network
 
 CPU = torch.device("cpu")
-SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "dvs128": ((10, 8192), 11)}
+SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "shd": ((16, 140), 20), "dvs128": ((10, 8192), 11)}
 
 
 def random_splits(name, clips=12):

@@ -19,6 +19,7 @@ from snn_eval import MODELS, NMNIST, fit_logits, make_benchmark
 RECIPES = {
     "fmnist": dict(epochs=8, batch=256, lr=1e-3, decay=1e-4),
     "nmnist": dict(epochs=12, batch=256, lr=2e-3, decay=1e-3),
+    "shd": dict(epochs=30, batch=128, lr=4e-3, decay=0.02, smoothing=0.1),
     "dvs128": dict(epochs=60, batch=8, lr=1e-3, decay=1e-4, clip=1.0),
 }
 TRAIN_SEED = 1200  # the study's networks; no search ever ran on them before
@@ -43,6 +44,10 @@ def train_network(name, fit, seed, device):
     batches = -(-len(y) // recipe["batch"])
     if name == "fmnist":
         optimizer, schedule = torch.optim.Adam(groups, lr=recipe["lr"]), None
+    elif name == "shd":
+        optimizer = torch.optim.AdamW(groups, lr=recipe["lr"])
+        schedule = torch.optim.lr_scheduler.OneCycleLR(
+            optimizer, recipe["lr"], total_steps=recipe["epochs"] * batches, pct_start=0.15)
     else:
         optimizer = torch.optim.AdamW(groups, lr=recipe["lr"])
         schedule = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -50,7 +55,11 @@ def train_network(name, fit, seed, device):
     for _ in range(recipe["epochs"]):
         for idx in torch.randperm(len(y)).split(recipe["batch"]):
             inputs = x[idx].to(device, dtype=torch.float32)
-            loss = F.cross_entropy(fit_logits(model, inputs, theta, model.retentions()), y[idx].to(device))
+            if name == "shd":  # small shifts in pitch and dropped inputs
+                inputs = torch.roll(inputs, int(torch.randint(-4, 5, ())), dims=2)
+                inputs = inputs * (torch.rand_like(inputs) > 0.1)
+            loss = F.cross_entropy(fit_logits(model, inputs, theta, model.retentions()), y[idx].to(device),
+                                   label_smoothing=recipe.get("smoothing", 0.0))
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if "clip" in recipe:

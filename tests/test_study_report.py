@@ -15,13 +15,13 @@ from run_benchmark import ARMS
 from study_report import FAMILIES, LABELS, collect, compare, draw_figures, fitness, print_report
 
 
-def study(seeds=10):
+def study(seeds=10, methods=tuple(ARMS)):
     """AFDC reaches 20 % after 100 tries, everything else after 300; "bo" stops at 10 %."""
-    manifest = dict(dataset="dvs128", methods=list(ARMS), config=dict(n_agents=20, n_generations=30))
+    manifest = dict(dataset="dvs128", methods=list(methods), config=dict(n_agents=20, n_generations=30))
     key = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     rows = []
     for seed in range(seeds):
-        for method in ARMS:
+        for method in methods:
             curve = np.zeros(620)
             curve[100 if method == "afdc" else 300:] = 10 if method == "bo" else 20 + 0.01 * seed
             rows.append(dict(method=method, seed=seed, n_evals=620, curve_saving=curve.tolist(), elapsed_seconds=1.0,
@@ -61,6 +61,15 @@ class TestStudyReport(unittest.TestCase):
             draw_figures({"dvs128": study()}, Path(folder))
             self.assertEqual({p.stem for p in Path(folder).glob("*.svg")},
                              {"saving_by_tries", "final_saving_boxplot", "accuracy_by_saving", "learned_settings"})
+
+    def test_standard_methods_alone_get_tables_and_figures_but_no_tests(self):
+        state, output = study(methods=FAMILIES["Standard methods"]), io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(output):
+            print_report("dvs128", state)
+            draw_figures({"dvs128": state}, Path(folder))
+            self.assertEqual(len(list(Path(folder).glob("*.svg"))), 3)  # no figure of AFDC's settings
+        self.assertIn("| PSO | 20.0 ± 0.0 |", output.getvalue())
+        self.assertIn("AFDC has not run here", output.getvalue())
 
     def test_an_unfinished_seed_is_left_out_and_stops_the_tests(self):
         state = study()

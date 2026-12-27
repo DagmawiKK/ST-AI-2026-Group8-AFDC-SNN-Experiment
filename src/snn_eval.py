@@ -17,7 +17,7 @@ from torch_conv import ConvLIFNet, lif_sequence
 
 STEPS = 10
 # Clips per forward pass, and per gradient microbatch in the threshold baseline.
-BATCHES = {"fmnist": (250, 100), "nmnist": (1500, 1000), "dvs128": (24, 6)}
+BATCHES = {"fmnist": (250, 100), "nmnist": (1500, 1000), "shd": (500, 500), "dvs128": (24, 6)}
 
 
 def _fanout(size, channels):
@@ -82,6 +82,39 @@ class NMNIST(nn.Module):
         yield lif_sequence(fired @ self.w3 + self.b3, beta[2], theta[2]), None, 0
 
 
+class SpeechSNN(nn.Module):
+    """Spiking Heidelberg Digits: 140 pooled channels, 16 time steps, five output neurons vote per class."""
+
+    neurons = (256, 256, 128, 100)
+    classes, steps = 20, 16
+    input_fanout = 256
+
+    def __init__(self):
+        super().__init__()
+        self.blocks = nn.ModuleList(
+            nn.Sequential(nn.Linear(a, b, bias=False), nn.BatchNorm1d(b))
+            for a, b in zip((140, *self.neurons), self.neurons)
+        )
+        self.leak_raw = nn.Parameter(torch.full((4,), 1.4))
+        self.drop = nn.Dropout(0.3)
+
+    def retentions(self):
+        return torch.sigmoid(self.leak_raw)
+
+    def current(self, x, i):
+        return self.blocks[i](x.flatten(0, 1)).unflatten(0, x.shape[:2])
+
+    def project(self, x):
+        return self.current(x, 0)
+
+    def layers(self, current, theta, beta):
+        for i in range(4):
+            if i:
+                current = self.current(self.drop(fired), i)
+            fired = lif_sequence(current, beta[i], theta[i])
+            yield fired, fired if i < 3 else None, self.neurons[i + 1] if i < 3 else 0
+
+
 class GestureSNN(ConvLIFNet):
     steps = STEPS
 
@@ -110,7 +143,7 @@ class GestureSNN(ConvLIFNet):
         yield lif_sequence(self.fc2(fired), beta[5], theta[5]), None, 0
 
 
-MODELS = {"fmnist": FashionSNN, "nmnist": NMNIST, "dvs128": GestureSNN}
+MODELS = {"fmnist": FashionSNN, "nmnist": NMNIST, "shd": SpeechSNN, "dvs128": GestureSNN}
 
 
 def class_scores(model, fired):
@@ -228,7 +261,7 @@ def load_splits(name, data_dir):
             indices = rng.permutation(np.flatnonzero(y == cls))
             val.extend(indices[:100])
             fit.extend(indices[600:])
-    elif name == "dvs128":
+    elif name in ("shd", "dvs128"):
         with np.load(folder / f"{name}.npz", allow_pickle=False) as data:
             x, y, part = np.log1p(data["counts"].astype(np.float32)), data["y"], data["part"]
         fit, val, test = (np.flatnonzero(part == p) for p in ("fit", "val", "test"))
@@ -241,7 +274,7 @@ def load_splits(name, data_dir):
         if not np.array_equal(np.sort(np.r_[fit, val]), np.arange(len(y))):
             raise ValueError("Expected disjoint, exhaustive fit/validation indices")
     expected = {"fmnist": (54000, 1000, 10000, (1, 28, 28)), "nmnist": (54001, 5999, 10000, (STEPS, 578)),
-                "dvs128": (960, 216, 288, (STEPS, 8192))}[name]
+                "shd": (6150, 2006, 1840, (16, 140)), "dvs128": (960, 216, 288, (STEPS, 8192))}[name]
     if (len(fit), len(val), len(yt), x.shape[1:]) != expected or xt.shape != (len(yt), *expected[-1]):
         raise ValueError(f"Unexpected {name} split sizes or frame dimensions")
 

@@ -33,9 +33,12 @@ bash run_server.sh pilot                    # first: a short test of everything
 nohup bash run_server.sh > run.log 2>&1 &   # the study; follow it with: tail -f run.log
 bash run_server.sh dvs128                   # only some datasets
 SEEDS=30 bash run_server.sh dvs128          # add searches later; finished ones are kept
+bash run_server.sh rivals shd               # only DE, PSO, BO and SG threshold, here on SHD
 ```
 
-Searches do not depend on each other, so several run at once, each in its own process with one processor core: up to 8 on N-MNIST, 3 on DVS128 and 4 on Fashion-MNIST, fewer if the processor or the GPU memory does not allow it. `WORKERS=2` sets the number by hand. The results do not depend on it.
+Searches do not depend on each other, so several run at once, each in its own process with one processor core: up to 8 on N-MNIST and SHD, 3 on DVS128 and 4 on Fashion-MNIST, fewer if the processor or the GPU memory does not allow it. `WORKERS=2` sets the number by hand. The results do not depend on it.
+
+`rivals` runs the standard methods without AFDC and its variants and keeps them apart from the study, in `results/rivals/` and `figures/rivals/`. SHD was added this way on 27 December 2026, after the study; it needs `h5py`.
 
 The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats four searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
 
@@ -59,6 +62,7 @@ On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every s
 |---|---|---|---|
 | [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 x 30 ms, 17 x 17 x 2, on/off |
 | [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2, log counts |
+| [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels, log counts |
 | Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
 
 ### What is saved

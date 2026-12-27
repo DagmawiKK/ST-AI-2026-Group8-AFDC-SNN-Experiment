@@ -60,3 +60,12 @@ Paired two-sided Wilcoxon signed-rank tests over the search seeds, AFDC against 
 - AFDC without foresight does as well as AFDC.
 
 PSO with our foresight and random children with our foresight are expected to come close to AFDC. The claim is about foresight, not about differential evolution as its carrier. On DVS128 every method lost 5 to 6 points on unseen people in the local test although the validation floor held, and the same is expected here.
+
+## Added after the study: SHD
+
+Added on 27 December 2026, after the results on the first three datasets were known. The code changed for it, so new searches cannot be mixed with the finished ones on N-MNIST, DVS128 and Fashion-MNIST.
+
+- **What runs.** The four standard methods (DE, PSO, Bayesian optimization, surrogate-gradient thresholds) on the Spiking Heidelberg Digits: 15 searches each on one network (training seed 1200), 620 tries, SOP budget 0.80. All other rules, limits and measures are those above.
+- **Why without AFDC.** A new version of AFDC is being developed. It will run later on the same frozen network, under the same limits and with the same search seeds.
+- **Data.** Speakers 6, 7 and 8 form the validation set (2,006 clips); speakers 4 and 5, who appear only in the official test file, form the test set (1,840 clips).
+- **What is already known.** SHD was used while AFDC was developed, so it is not an unseen dataset for AFDC. On practice networks every method lost several points of accuracy on new speakers although the validation floor held. The same is expected here.

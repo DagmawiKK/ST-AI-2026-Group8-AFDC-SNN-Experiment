@@ -6,6 +6,8 @@
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
 #   bash run_server.sh                    the study: N-MNIST (30 searches per method), DVS128 (15), Fashion-MNIST (15)
 #   bash run_server.sh dvs128             the study on this dataset only
+#   bash run_server.sh rivals shd         only the standard methods (DE, PSO, BO, SG threshold), here on SHD (15 searches);
+#                                         kept apart from the study, in results/rivals
 #   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
 #   WORKERS=2 bash run_server.sh          searches at once; without it, what the processor and the GPU allow
 #   PYTHON=python3 bash run_server.sh     use an existing Python instead of making .venv
@@ -16,12 +18,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 RUN=study
-if [ "${1:-}" = pilot ]; then
-    RUN=pilot
-    shift
-fi
+METHODS=
+case ${1:-} in
+pilot) RUN=pilot; shift ;;
+rivals) RUN=rivals; METHODS=--rivals; shift ;;
+esac
 DATASETS=("$@")
-[ $# -gt 0 ] || DATASETS=(nmnist dvs128 fmnist)
+if [ $# -eq 0 ]; then
+    DATASETS=(nmnist dvs128 fmnist)
+    [ $RUN != rivals ] || DATASETS=(shd)
+fi
 SEEDS=${SEEDS:-0}      # 0: as planned
 WORKERS=${WORKERS:-0}  # 0: automatic
 RAW=data/raw
@@ -30,7 +36,7 @@ OUTPUT=results/$RUN
 FIGURES=figures/$RUN
 
 for name in "${DATASETS[@]}"; do
-    case $name in nmnist|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, dvs128, fmnist)"; exit 1 ;; esac
+    case $name in nmnist|shd|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, shd, dvs128, fmnist)"; exit 1 ;; esac
 done
 
 say() { printf '\n[%s] %s\n' "$(date '+%F %T')" "$*"; }
@@ -103,6 +109,9 @@ PY
                 exit 1
             fi
         fi ;;
+    shd)
+        fetch https://zenkelab.org/datasets/shd_train.h5.gz $RAW/shd/shd_train.h5.gz md5 d47c9825dee33347913e8ce0f2be08b0
+        fetch https://zenkelab.org/datasets/shd_test.h5.gz $RAW/shd/shd_test.h5.gz md5 3062a80ec0c5719404d5b02e166543b1 ;;
     dvs128)  # IBM's own recordings, 2.9 GB
         fetch "https://ibm.ent.box.com/index.php?rm=box_download_shared_file&shared_name=3hiq58ww1pbbjrinh367ykfdf60xsfm8&file_id=f_211521748942" \
             $RAW/dvs128/DvsGesture.tar.gz md5 8a5c71fb11e24e5ca5b11866ca6c00a1 ;;
@@ -121,6 +130,7 @@ build() {
     [ -f "$done_file" ] && return
     say "Building $1"
     case $1 in
+    shd) gunzip -kf $RAW/shd/*.h5.gz ;;
     dvs128) tar -xzf $RAW/dvs128/DvsGesture.tar.gz -C $RAW/dvs128 ;;
     fmnist) gunzip -kf data/fmnist/FashionMNIST/raw/*.gz ;;
     esac
@@ -161,6 +171,6 @@ if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it s
 fi
 
 for name in "${DATASETS[@]}"; do say "Training the network: $name"; benchmark "$name" --train; done
-for name in "${DATASETS[@]}"; do say "Running every method: $name"; benchmark "$name"; done
+for name in "${DATASETS[@]}"; do say "Running the searches: $name"; benchmark "$name" $METHODS; done
 report
 say "Finished. Results: $OUTPUT/, figures: $FIGURES/"

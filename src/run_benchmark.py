@@ -35,12 +35,12 @@ from afdc_optimizer import (
 )
 from foresight import run_afdc, run_pso_foresight, run_random_foresight
 from snn_eval import digest_tensors, fit_logits, load_splits
-from study_report import DATASETS, SEEDS, print_report
+from study_report import DATASETS, FAMILIES, SEEDS, print_report
 from train_networks import RECIPES, TRAIN_SEED, get_benchmark
 
 PILOT = dict(seeds=2, generations=5, train_seed=900)  # small test of the whole chain on a network outside the study
-BUDGETS = {"nmnist": 0.75, "dvs128": 0.80, "fmnist": 0.75}  # SOP budget / starting SOPs
-SIDE_BY_SIDE = {"nmnist": 8, "dvs128": 3, "fmnist": 4}  # most searches at once; more add nothing once the GPU is busy
+BUDGETS = {"nmnist": 0.75, "shd": 0.80, "dvs128": 0.80, "fmnist": 0.75}  # SOP budget / starting SOPs
+SIDE_BY_SIDE = {"nmnist": 8, "shd": 8, "dvs128": 3, "fmnist": 4}  # most searches at once; more add nothing once the GPU is busy
 SG_LR = 0.001
 SOURCES = ("afdc_optimizer.py", "feasibility_step.py", "foresight.py", "lif.py", "run_benchmark.py", "snn_eval.py",
            "torch_conv.py", "train_networks.py")
@@ -192,12 +192,12 @@ def run_arm(method, seed, bench, cfg):
     return result, ledger
 
 
-def protocol(bench, train_seed, cfg, pilot):
+def protocol(bench, train_seed, cfg, pilot, methods):
     """Fingerprint of everything that can change a result. The number of seeds is not part of it, so seeds can be added."""
     source = hashlib.sha256()
     for file in SOURCES:
         source.update(Path(__file__).with_name(file).read_bytes())
-    meta = dict(dataset=bench.name, config=asdict(cfg), methods=list(ARMS), pilot=pilot, sg_lr=SG_LR,
+    meta = dict(dataset=bench.name, config=asdict(cfg), methods=methods, pilot=pilot, sg_lr=SG_LR,
                 recipe=RECIPES.get(bench.name), train_seed=train_seed, weights=digest_tensors(bench.model.state_dict().values()),
                 batch=bench.batch, microbatch=bench.microbatch, code=source.hexdigest(),
                 split=digest_tensors([*bench.fit, *bench.val, *bench.test]),
@@ -346,8 +346,9 @@ def side_by_side(jobs, workers, source):
         pool.shutdown(cancel_futures=True)
 
 
-def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot=False):
+def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
     """Every finished search is saved at once, so the run can stop at any time and later continue where it left off."""
+    methods = list(FAMILIES["Standard methods"]) if rivals else list(ARMS)
     planned = PILOT["seeds"] if pilot else SEEDS[name]
     shorter = dict(n_generations=PILOT["generations"]) if pilot else {}
     cfg = AFDCConfig(sop_budget_ratio=BUDGETS[name], **shorter)
@@ -355,7 +356,7 @@ def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot
     path = folder / f"{name}_results.json"
     source = name, data_dir, folder / "networks", PILOT["train_seed"] if pilot else TRAIN_SEED, device
     bench, train_seed = open_network(*source)
-    key, meta = protocol(bench, train_seed, cfg, pilot)
+    key, meta = protocol(bench, train_seed, cfg, pilot, methods)
     if path.exists():
         state, done = _resume(path, key)
     else:
@@ -367,7 +368,7 @@ def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot
     state["planned_seeds"] = max(state["planned_seeds"], seeds or 0)
     _save(path, state)
     # Seed by seed, so an unfinished run already holds complete comparisons.
-    jobs = [(method, seed, cfg, key, meta["weights"], folder) for seed in range(seeds or planned) for method in ARMS
+    jobs = [(method, seed, cfg, key, meta["weights"], folder) for seed in range(seeds or planned) for method in methods
             if (method, seed) not in done]
     workers = workers or searches_at_once(bench)
     print(f"{name}: {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
@@ -382,7 +383,7 @@ def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot
         finished = side_by_side(jobs, workers, source) if jobs else ()
     for count, row in enumerate(finished, 1):
         state["rows"].append(dict(row, side_by_side=workers))
-        state["rows"].sort(key=lambda r: (r["seed"], list(ARMS).index(r["method"])))
+        state["rows"].sort(key=lambda r: (r["seed"], methods.index(r["method"])))
         _save(path, state)
         hours = (time.perf_counter() - clock) / 3600
         print(f"{count}/{len(jobs)} seed {row['seed']} {row['method']}: {row['curve_saving'][-1]:.1f} % saved on validation, "
@@ -435,7 +436,10 @@ def main():
     parser.add_argument("--workers", type=int, help="Searches at once. 0: what the processor and the GPU allow")
     parser.add_argument("--train", action="store_true", help="Only train and check the network; no search, no test clips")
     parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on another network")
+    parser.add_argument("--rivals", action="store_true", help="Only the standard methods, without AFDC and its variants")
     args = parser.parse_args()
+    if args.pilot and args.rivals:
+        parser.error("The pilot tests all methods")
     if args.pilot and args.dataset == "fmnist":
         parser.error("Fashion-MNIST stays unseen until the study")
     make_repeatable()
@@ -444,7 +448,8 @@ def main():
     if args.train:
         train(args.dataset, data_dir, args.output, device)
     else:
-        run_suite(args.dataset, data_dir, args.output, device, seeds=args.seeds, workers=args.workers, pilot=args.pilot)
+        run_suite(args.dataset, data_dir, args.output, device, seeds=args.seeds, workers=args.workers, pilot=args.pilot,
+                  rivals=args.rivals)
 
 
 if __name__ == "__main__":
