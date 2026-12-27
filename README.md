@@ -22,7 +22,7 @@ Selection uses the accuracy floor and the firing band. Energy is what AFDC minim
 
 ## Benchmark
 
-Many independent searches on frozen networks, 620 tries each. The main comparison has 15 methods on one network per dataset, with 30 searches per method on N-MNIST and 15 on SHD, DVS128 Gesture and Fashion-MNIST. Smaller parts with 10 searches per method add two more networks per dataset, other accuracy limits (0.5 and 2 points), other energy budgets (0.6 and 0.9) and AFDC without the firing-rate check. All parts are listed in [`src/study_plan.py`](src/study_plan.py); methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
+Many independent searches on frozen networks, 620 tries each. The main comparison has 15 methods on one network per dataset, with 30 searches per method on N-MNIST and 15 on SHD, DVS128 Gesture and Fashion-MNIST. Smaller parts with 10 searches per method add two more networks per dataset, other accuracy limits (0.5 and 2 points) and energy budgets (0.6 and 0.9) on N-MNIST and Fashion-MNIST, and AFDC without the firing-rate check. All parts are listed in [`src/study_plan.py`](src/study_plan.py); methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
 
 ### On a server
 

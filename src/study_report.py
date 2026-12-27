@@ -249,8 +249,9 @@ def print_limits(name, states):
                           for row in state["rows"]), len(state["rows"])
     config = main["manifest"]["config"]
     print(f"\nMain comparison: accuracy limit {100 * config['delta']:g} point, energy budget {config['sop_budget_ratio']:g} of the "
-          "start. The goal is always set by PSO under the same limits. AFDC does not use the energy budget, so its rows for "
-          "other budgets are the searches of the main comparison.")
+          "start. The goal is set by PSO, under the same limits where it ran.")
+    if any("sop_budget_ratio" in part.limits for part in changed):
+        print("AFDC does not use the energy budget, so its rows for other budgets are the searches of the main comparison.")
     if outside:
         print(f"Without the firing-rate check, {outside[0]} of {outside[1]} returned answers have a layer outside 2-35 %.")
 

@@ -56,6 +56,12 @@ class TestStudyReport(unittest.TestCase):
         for part in parts("dvs128"):
             self.assertLessEqual(set(part.methods), set(ARMS))
 
+    def test_the_parts_of_every_dataset(self):
+        labels = {name: [part.label for part in parts(name)] for name in ("nmnist", "shd", "dvs128", "fmnist")}
+        few, all_parts = ["", "net2", "net3", "noband"], ["", "net2", "net3", "floor0.5", "floor2", "budget0.6", "budget0.9", "noband"]
+        self.assertEqual(labels, dict(nmnist=all_parts, shd=few, dvs128=few, fmnist=all_parts))
+        self.assertNotIn("sg_threshold", parts("dvs128")[1].methods)
+
     def test_tries_to_goal_and_direction_of_every_test(self):
         results = collect("dvs128", study())
         self.assertEqual((results["afdc"]["tries"][0], results["pso"]["tries"][0], results["bo"]["tries"][0]), (101, 301, 1240))
@@ -109,11 +115,13 @@ class TestStudyReport(unittest.TestCase):
 
     def test_networks_and_other_limits_get_their_own_tables(self):
         four = ("afdc", "standard_de", "pso", "bo")
-        states = {"": study(seeds=10), "net2": study(methods=("afdc", *RIVALS)),
-                  "floor0.5": signed(study(methods=four), delta=0.005),
-                  "budget0.9": signed(study(methods=four[1:]), sop_budget_ratio=0.9),
-                  "noband": signed(study(methods=four[:1]), r_min=0.0, r_max=1.0)}
-        output = printed("dvs128", states)
+
+        def on_nmnist(methods=tuple(ARMS), **config):
+            return signed(study(methods=methods, dataset="nmnist"), **config)
+
+        states = {"": on_nmnist(), "net2": on_nmnist(parts("nmnist")[1].methods), "floor0.5": on_nmnist(four, delta=0.005),
+                  "budget0.9": on_nmnist(four[1:], sop_budget_ratio=0.9), "noband": on_nmnist(four[:1], r_min=0.0, r_max=1.0)}
+        output = printed("nmnist", states)
         self.assertIn("| AFDC | 20.0 / 1.00 / 101 | 20.0 / 1.00 / 101 |", output)
         self.assertIn("| Accuracy limit 0.5 points | AFDC | 20.0 ± 0.0 | 1.00 ± 0.00 | 10/10 |", output)
         self.assertIn("| Energy budget 0.9 | AFDC |", output)  # taken from the main comparison
