@@ -31,7 +31,7 @@ UNITS = {"nmnist": (1, 1, 0, "spikes, SOPs, nJ"), "shd": (1, 1e3, 1, "spikes, th
          "fmnist": (1e3, 1e6, 2, "thousand spikes, million SOPs, $\\mu$J")}
 WAIT = r"\textcolor{red}{--}"
 # figure width, the three figure heights, place of the label of the 0.5-point limit, font
-VERSIONS = {"ieee": (7.0, (4.2, 4.4, 2.7), (-17, 3), {"font.family": "Arial", "mathtext.fontset": "custom", "mathtext.rm": "Arial"}),
+VERSIONS = {"ieee": (7.0, (4.2, 4.4, 2.7), (-17, 3), {"font.family": "Times New Roman", "mathtext.fontset": "stix"}),
             "springer": (6.4, (4.6, 4.8, 2.9), (5, -9), {})}
 
 

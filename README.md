@@ -1,6 +1,6 @@
 # Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE Access](paper/AFDC_IEEE_Access.pdf) and [Springer Nature](paper/AFDC_Springer.pdf).
+Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE](paper/AFDC_IEEE.pdf) and [Springer Nature](paper/AFDC_Springer.pdf).
 
 Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
@@ -77,7 +77,7 @@ python3 paper/make_tables.py      # tables and figures of the paper
 python3 -m unittest discover -s tests
 ```
 
-To compile the paper, add the files of the publisher's LaTeX template (IEEE Access, or Springer Nature `sn-jnl`) to its folder.
+`paper/ieee/` compiles with the IEEEtran class of every TeX distribution. `paper/springer/` needs the files of the Springer Nature template `sn-jnl` in its folder.
 
 The whole study from the official data. Move `results/study/` to another place first, because finished searches are only continued together with their logs:
 

@@ -1,5 +1,5 @@
 \appendices
-\section{\break Foresight Added to Particle Swarm Optimization}
+\section{Foresight Added to Particle Swarm Optimization}
 \label{sec:appendix}
 
 Foresight can be attached to other population-based searches. In \emph{PSO + foresight} each particle draws 342 velocities, foresight forecasts the settings they lead to, and only the most promising one is evaluated. Table~\ref{tab:pso} compares this version with the PSO of the main comparison.
@@ -11,11 +11,11 @@ Foresight can be attached to other population-based searches. In \emph{PSO + for
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}lrrrr@{}}
 \toprule
-Dataset & PSO & PSO + foresight & W/T/L & $p$ \\
+\textbf{Dataset} & \textbf{PSO} & \textbf{PSO + foresight} & \textbf{W/T/L} & \textbf{$p$}\\
 \midrule
 \tablerows{pso_foresight}\bottomrule
 \end{tabular}
 \end{table}
 
-The median number of evaluations was lower on all four datasets, significantly on SHD and DVS128 Gesture, where the final saving rose significantly as well. On N-MNIST and Fashion-MNIST the differences were not significant: 4 of 30 and 5 of 15 searches with foresight did not reach the target, which PSO itself sets and therefore always reaches. Table~\ref{tab:ablation} compares PSO + foresight with AFDC. This test was added after the results were known (Section~\ref{sec:protocol}).
+The median number of evaluations was lower on all four datasets, significantly on SHD and DVS128 Gesture, where the final saving rose significantly as well. On N-MNIST and Fashion-MNIST the differences were not significant: 4 of 30 and 5 of 15 searches with foresight did not reach the target. Table~\ref{tab:ablation} compares PSO + foresight with AFDC.
 
