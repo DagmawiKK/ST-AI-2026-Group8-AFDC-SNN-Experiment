@@ -1,8 +1,12 @@
-"""AFDC: Adaptive Feasibility-Driven Calibration with decaying
-epsilon-constraint SOP budgets, layer-wise firing-rate homeostasis bounds,
-baselines (Standard DE, PSO, Constrained Bayesian Optimization), component
-ablations (Penalty DE, Deb w/o Layer-Paired Crossover, Threshold-Only, Full),
-and optional nature-inspired hybrids (AFDC-jDE, AFDC-WOA).
+"""First version of AFDC (current version: foresight.py), with an optional
+feasibility-driven mutation step, decaying epsilon-constraint SOP budgets, layer-wise firing-rate
+homeostasis bounds, baselines (Standard DE, PSO, Constrained Bayesian
+Optimization), component ablations (no step, aim only, static penalty, no
+layer-paired crossover, threshold only), and optional nature-inspired hybrids
+(AFDC-jDE, AFDC-WOA).
+
+`step` selects the parts of the feasibility-driven step ("full", "aim" or
+"none"). It is on by default in AFDC and off by default in the baselines.
 
 All solvers have the same N * (T + 1) proposal slots (620 by default).
 Early rate rejections consume a slot but need not simulate the full split.
@@ -14,6 +18,8 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+
+from feasibility_step import FeasibilityStep
 
 
 @dataclass(frozen=True)
@@ -278,6 +284,7 @@ class _ScreenedSearch:
         self.cfg = cfg
         self.n_evals = 0
         self.points: list[tuple[int, float]] = []
+        self.tried: list[np.ndarray] = []  # the setting behind each scored point
         self.curve_sop: list[float] = []
         self.curve_acc: list[float] = []
 
@@ -297,6 +304,7 @@ class _ScreenedSearch:
                 if not math.isfinite(sop) or sop < 0:
                     raise ValueError("Expected finite non-negative SOPs")
                 self.points.append((int(corr), float(sop)))
+                self.tried.append(np.array(z, dtype=np.float64))
                 return int(sp), int(corr), float(sop), [float(r) for r in rates]
 
         if not self.points:
@@ -359,13 +367,14 @@ def run_afdc_optimizer(
     rng: np.random.Generator,
     cfg: AFDCConfig | None = None,
     *,
+    step: str = "full",
     paired_crossover: bool = True,
     tune_theta: bool = True,
     tune_beta: bool = True,
     use_jde: bool = False,
     b_sop: float | None = None,
 ) -> Phase2Result:
-    """AFDC (and ablations: scalar crossover, theta-only, AFDC-jDE)."""
+    """AFDC (and ablations: step parts, scalar crossover, theta-only, AFDC-jDE)."""
     cfg = cfg or AFDCConfig()
     n = cfg.n_agents
     t_max = cfg.n_generations
@@ -457,7 +466,9 @@ def run_afdc_optimizer(
             pool = [j for j in range(n) if j != i]
             d_idx = rng.choice(n - 1, size=2, replace=False)
             r1, r2 = pool[int(d_idx[0])], pool[int(d_idx[1])]
-            mutant = z[i] + fi * (anchor - z[i]) + fi * (z[r1] - z[r2])
+            jump = fi * (z[r1] - z[r2])
+            near = FeasibilityStep(search, anchor, floor_c, step)
+            mutant = near.limit(z[i] + fi * (near.aim(jump) - z[i]) + jump, jump)
             if paired_crossover:
                 u = rng.random(dim // 2)
                 forced = int(rng.integers(0, dim // 2))
@@ -675,9 +686,10 @@ def run_penalty_de(
     cfg: AFDCConfig | None = None,
     *,
     standard_de: bool = False,
+    step: str = "none",
     b_sop: float | None = None,
 ) -> Phase2Result:
-    """Ablation (a) Penalty-based DE (standard_de=False) or Standard DE/rand/1/bin (standard_de=True)."""
+    """Static-penalty AFDC (standard_de=False) or DE/rand/1/bin (standard_de=True), with or without the step."""
     cfg = cfg or AFDCConfig()
     n = cfg.n_agents
     t_max = cfg.n_generations
@@ -744,7 +756,10 @@ def run_penalty_de(
             if standard_de:
                 d_idx = rng.choice(n - 1, size=3, replace=False)
                 r1, r2, r3 = pool[int(d_idx[0])], pool[int(d_idx[1])], pool[int(d_idx[2])]
-                mutant = z[r1] + f_val * (z[r2] - z[r3])
+                jump = f_val * (z[r2] - z[r3])
+                near = FeasibilityStep(search, anchor, floor_c, step)
+                shift = near.aim(jump) - anchor  # rand/1 has no pull towards the best to redirect
+                mutant = near.limit(z[r1] + shift + jump, jump)
                 u = rng.random(dim)
                 forced = int(rng.integers(0, dim))
                 child = _crossover(z[i], mutant, u, forced, cfg.cr, paired=False)
@@ -752,7 +767,9 @@ def run_penalty_de(
             else:
                 d_idx = rng.choice(n - 1, size=2, replace=False)
                 r1, r2 = pool[int(d_idx[0])], pool[int(d_idx[1])]
-                mutant = z[i] + f_val * (anchor - z[i]) + f_val * (z[r1] - z[r2])
+                jump = f_val * (z[r1] - z[r2])
+                near = FeasibilityStep(search, anchor, floor_c, step)
+                mutant = near.limit(z[i] + f_val * (near.aim(jump) - z[i]) + jump, jump)
                 u = rng.random(dim // 2)
                 forced = int(rng.integers(0, dim // 2))
                 child = _crossover(z[i], mutant, u, forced, cfg.cr, paired=True)
@@ -798,9 +815,10 @@ def run_pso(
     rng: np.random.Generator,
     cfg: AFDCConfig | None = None,
     *,
+    step: str = "none",
     b_sop: float | None = None,
 ) -> Phase2Result:
-    """Synchronous PSO baseline under the same proposal budget and static-budget Deb rules."""
+    """Synchronous PSO under the same proposal budget and static-budget Deb rules, with or without the step."""
     cfg = cfg or AFDCConfig()
     n = cfg.n_agents
     t_max = cfg.n_generations
@@ -869,9 +887,13 @@ def run_pso(
         for i in range(n):
             r1 = rng.random(dim)
             r2 = rng.random(dim)
-            vel = w_t * v[i] + cfg.pso_c1 * r1 * (pbest_x[i] - x[i]) + cfg.pso_c2 * r2 * (g_pos - x[i])
+            own = w_t * v[i] + cfg.pso_c1 * r1 * (pbest_x[i] - x[i])
+            near = FeasibilityStep(search, g_pos, floor_c, step)
+            vel = own + cfg.pso_c2 * r2 * (near.aim(own) - x[i])
             vel = np.clip(vel, -cfg.pso_vmax, cfg.pso_vmax)
-            raw_x = x[i] + vel
+            free = x[i] + vel
+            raw_x = near.limit(free, own)
+            vel = vel + (raw_x - free)
             proposal = np.clip(raw_x, 0.0, 1.0)
             result = search.score(proposal)
             if result is None:
@@ -917,6 +939,24 @@ def _matern52_kernel(X1: np.ndarray, X2: np.ndarray, lengthscale: float) -> np.n
     return (1.0 + s5 + (5.0 / 3.0) * r * r) * np.exp(-s5)
 
 
+def _fit_gp(X, y, lengthscale, noise=1e-4):
+    """Gaussian process on standardized targets. Returns predict(points) -> (mean, sd), and the target mean and sd."""
+    y_mean, y_std = float(y.mean()), float(y.std()) + 1e-6
+    K = _matern52_kernel(X, X, lengthscale) + noise * np.eye(len(X))
+    try:
+        L = np.linalg.cholesky(K)
+    except np.linalg.LinAlgError:
+        L = np.linalg.cholesky(K + 1e-3 * np.eye(len(X)))
+    weights = np.linalg.solve(L.T, np.linalg.solve(L, (y - y_mean) / y_std))
+
+    def predict(points):
+        K_star = _matern52_kernel(points, X, lengthscale)
+        V = np.linalg.solve(L, K_star.T)
+        return K_star @ weights, np.sqrt(np.maximum(1e-9, 1.0 - np.sum(V * V, axis=0)))
+
+    return predict, y_mean, y_std
+
+
 def run_bayesian_opt(
     evaluate,
     dim: int,
@@ -955,12 +995,15 @@ def run_bayesian_opt(
     best_v = y_viol[0]
     search.record_best(best_e, best_c)
 
+    rejected: list[np.ndarray] = []
+
     def observe(zk):
         nonlocal best_s, best_c, best_e, best_r, best_z, best_v
-        # Compact the GP inputs: rejected slots have no objective or violation observation.
+        # X holds scored tries only; rejected ones have no energy or accuracy and are kept apart.
         k = len(search.points)
         result = search.score(zk)
         if result is None:
+            rejected.append(zk.copy())
             return
         X[k] = zk
         sk, ck, ek, rk = result
@@ -980,7 +1023,6 @@ def run_bayesian_opt(
         observe(zk)
 
     lengthscale = 0.35 * math.sqrt(dim)
-    noise = 1e-4
 
     # Sequential GP-CEI loop (refit every step; cap GP window to last 200 + best points for speed)
     for _ in range(n_init, budget):
@@ -997,22 +1039,12 @@ def run_bayesian_opt(
             recent = np.arange(k - 120, k)
             idx = np.unique(np.concatenate([order, recent]))
 
-        Xk = X[idx]
-        ys = y_sop[idx]
-        yv = y_viol[idx]
-        ys_mean, ys_std = float(ys.mean()), float(ys.std()) + 1e-6
-        yv_mean, yv_std = float(yv.mean()), float(yv.std()) + 1e-6
-        ys_n = (ys - ys_mean) / ys_std
-        yv_n = (yv - yv_mean) / yv_std
-
-        K = _matern52_kernel(Xk, Xk, lengthscale) + noise * np.eye(len(idx))
-        try:
-            L = np.linalg.cholesky(K)
-        except np.linalg.LinAlgError:
-            L = np.linalg.cholesky(K + 1e-3 * np.eye(len(idx)))
-
-        alpha_s = np.linalg.solve(L.T, np.linalg.solve(L, ys_n))
-        alpha_v = np.linalg.solve(L.T, np.linalg.solve(L, yv_n))
+        energy, ys_mean, ys_std = _fit_gp(X[idx], y_sop[idx], lengthscale)
+        # The limit model also learns from rejected tries. Each counts as the worst violation seen so far.
+        banned = rejected[-200:]
+        worst = max(0.05, float(y_viol[:k].max()))
+        limits, yv_mean, yv_std = _fit_gp(
+            np.vstack([X[idx], *banned]), np.concatenate([y_viol[idx], np.full(len(banned), worst)]), lengthscale)
 
         # Mix global uniform + local perturbations around best_z
         n_loc = n_candidates // 2
@@ -1020,15 +1052,11 @@ def run_bayesian_opt(
         C_glb = rng.random((n_candidates - n_loc, dim))
         C = np.vstack([C_loc, C_glb])
 
-        K_star = _matern52_kernel(C, Xk, lengthscale)
-        mu_s = K_star @ alpha_s
-        mu_v = K_star @ alpha_v
-        V = np.linalg.solve(L, K_star.T)
-        var = np.maximum(1e-9, 1.0 - np.sum(V * V, axis=0))
-        std = np.sqrt(var)
+        mu_s, std = energy(C)
+        mu_v, std_v = limits(C)
 
         # Probability of feasibility P(v <= 0)
-        z_feas = (0.0 - (mu_v * yv_std + yv_mean)) / (std * yv_std + 1e-9)
+        z_feas = (0.0 - (mu_v * yv_std + yv_mean)) / (std_v * yv_std + 1e-9)
         p_feas = _norm_cdf(z_feas)
 
         # Expected improvement on SOP among feasible or overall best
@@ -1043,8 +1071,8 @@ def run_bayesian_opt(
             # Minimize violation first
             v_best = (float(np.min(y_viol[:k])) - yv_mean) / yv_std
             imp = v_best - mu_v
-            z_ei = imp / (std + 1e-9)
-            acq = np.maximum(0.0, imp * _norm_cdf(z_ei) + std * _norm_pdf(z_ei))
+            z_ei = imp / (std_v + 1e-9)
+            acq = np.maximum(0.0, imp * _norm_cdf(z_ei) + std_v * _norm_pdf(z_ei))
 
         zk = C[int(np.argmax(acq))]
         observe(zk)

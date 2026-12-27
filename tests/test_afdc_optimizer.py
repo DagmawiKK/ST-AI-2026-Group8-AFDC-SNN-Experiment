@@ -26,13 +26,17 @@ from afdc_optimizer import (
 
 SOLVERS = [
     (run_afdc_optimizer, {}),
+    (run_afdc_optimizer, {"step": "none"}),
+    (run_afdc_optimizer, {"step": "aim"}),
     (run_afdc_optimizer, {"use_jde": True}),
     (run_afdc_optimizer, {"tune_beta": False}),
     (run_afdc_optimizer, {"paired_crossover": False}),
     (run_afdc_woa, {}),
     (run_penalty_de, {}),
     (run_penalty_de, {"standard_de": True}),
+    (run_penalty_de, {"standard_de": True, "step": "full"}),
     (run_pso, {}),
+    (run_pso, {"step": "full"}),
     (run_bayesian_opt, {"n_candidates": 64}),
 ]
 
@@ -114,6 +118,15 @@ class TestAFDCOptimizer(unittest.TestCase):
                 self.assertFalse(res.feasible)
                 self.assertEqual(res.pareto_front, [(0.9, 1000.0)])
                 self.assertEqual(res.feasible_pareto_front, [])
+
+    def test_bayesian_search_learns_where_tries_are_rejected(self):
+        # The cheapest settings lie in a forbidden half. A search that ignores rejections keeps proposing it.
+        def evaluate(z):
+            return None if z[0] > 0.6 else (100, 900, 1000 * (1.5 - z[0]), [0.1])
+
+        res = run_bayesian_opt(evaluate, 2, 1000, np.random.default_rng(42), AFDCConfig(n_generations=9))
+        self.assertLess(res.n_rejected, 200 * 0.25)
+        self.assertGreater(res.z[0], 0.55)
 
     def test_pso_rejection_keeps_last_valid_position_and_resets_velocity(self):
         # With no social or cognitive pull the only possible movement is inertia.

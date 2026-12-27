@@ -15,7 +15,7 @@ from lif import predict_chunk
 from snn_eval import Benchmark, FashionSNN, GestureSNN, NMNIST, STEPS, digest_tensors, fit_logits
 
 
-class TestPhase2Evaluation(unittest.TestCase):
+class EvaluationTest(unittest.TestCase):
     def test_saturated_prefix_exits_before_next_layer_but_test_is_never_screened(self):
         model = FashionSNN()
         with torch.no_grad():
@@ -61,9 +61,10 @@ class TestPhase2Evaluation(unittest.TestCase):
 
     def test_cached_and_uncached_nmnist_match_numpy_checkpoint(self):
         x = (np.random.default_rng(1).random((5, STEPS, 578)) < 0.05).astype(np.float32)
-        with np.load(ROOT / "checkpoints/nmnist.npz", allow_pickle=False) as ck:
-            weights = tuple(ck[k] for k in ("w1", "b1", "w2", "b2", "w3", "b3", "betas", "thetas"))
-            model = NMNIST(ck)
+        state = torch.load(ROOT / "results/study/networks/nmnist_1200.pt", map_location="cpu", weights_only=True)
+        model = NMNIST(state)
+        weights = (*(state[k].numpy() for k in ("w1", "b1", "w2", "b2", "w3", "b3")),
+                   np.full(3, 0.8, dtype=np.float32), np.ones(3, dtype=np.float32))
         beta, theta = weights[-2:]
         spikes, pred, _, internal_sop, counts, logits = predict_chunk(x, weights)
         data = torch.from_numpy(x), torch.from_numpy(pred)
@@ -77,11 +78,11 @@ class TestPhase2Evaluation(unittest.TestCase):
 
     def test_gesture_matches_frozen_conv_network_and_threshold_gradients_survive(self):
         model = GestureSNN()
-        state = torch.load(ROOT / "models/conv_dvs.pt", map_location="cpu", weights_only=True)
-        model.load_state_dict(state["state"])
+        state = torch.load(ROOT / "results/study/networks/dvs128_1200.pt", map_location="cpu", weights_only=True)
+        model.load_state_dict(state)
         theta = torch.stack(list(model.theta)).detach().requires_grad_(True)
         beta = model.retentions().detach()
-        frames = (np.random.default_rng(1).random((1, STEPS, 8192)) < 0.15).astype(np.float32)
+        frames = (np.random.default_rng(1).random((1, STEPS, 8192)) < 0.03).astype(np.float32)
         x, labels = torch.from_numpy(frames), torch.tensor([0])
         data = (x, labels)
         before = digest_tensors(model.state_dict().values())
