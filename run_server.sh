@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# The whole benchmark on one server: download the official data, build it, train one network per dataset, run every
-# method on it, report.
+# The whole benchmark on one server: download the official data, build it, train three networks per dataset, run every
+# method on them, report.
 #
 #   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
-#   bash run_server.sh                    the study: N-MNIST (30 searches per method), DVS128 (15), Fashion-MNIST (15)
+#   bash run_server.sh train              only train the networks and show their accuracy
+#   bash run_server.sh                    the study: whatever is missing on N-MNIST, SHD, Fashion-MNIST and DVS128
 #   bash run_server.sh dvs128             the study on this dataset only
-#   bash run_server.sh rivals shd         only the standard methods (DE, PSO, BO, SG threshold), here on SHD (15 searches);
-#                                         kept apart from the study, in results/rivals
+#   bash run_server.sh rivals             the study without AFDC and its variants; the full command adds them later
 #   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
 #   WORKERS=2 bash run_server.sh          searches at once; without it, what the processor and the GPU allow
 #   PYTHON=python3 bash run_server.sh     use an existing Python instead of making .venv
@@ -19,15 +19,14 @@ cd "$(dirname "$0")"
 
 RUN=study
 METHODS=
+SEARCH=yes
 case ${1:-} in
 pilot) RUN=pilot; shift ;;
-rivals) RUN=rivals; METHODS=--rivals; shift ;;
+train) SEARCH=no; shift ;;
+rivals) METHODS=--rivals; shift ;;
 esac
 DATASETS=("$@")
-if [ $# -eq 0 ]; then
-    DATASETS=(nmnist dvs128 fmnist)
-    [ $RUN != rivals ] || DATASETS=(shd)
-fi
+[ $# -gt 0 ] || DATASETS=(nmnist shd fmnist dvs128)
 SEEDS=${SEEDS:-0}      # 0: as planned
 WORKERS=${WORKERS:-0}  # 0: automatic
 RAW=data/raw
@@ -125,17 +124,17 @@ PY
 }
 
 # ---- 3. Build the fixed splits --------------------------------------------------------------------------------------
-build() {
-    local done_file=$BUILT/.$1.built
+build() {  # dataset, [time bins, only for DVS128]
+    local done_file=$BUILT/.$1${2:+_$2}.built
     [ -f "$done_file" ] && return
-    say "Building $1"
+    say "Building $1${2:+ with $2 time bins}"
     case $1 in
     shd) gunzip -kf $RAW/shd/*.h5.gz ;;
     dvs128) tar -xzf $RAW/dvs128/DvsGesture.tar.gz -C $RAW/dvs128 ;;
     fmnist) gunzip -kf data/fmnist/FashionMNIST/raw/*.gz ;;
     esac
     if [ "$1" != fmnist ]; then
-        "$PYTHON" -u src/data.py "$1" --raw "$RAW/$1" --output $BUILT
+        "$PYTHON" -u src/data.py "$1" --raw "$RAW/$1" --output $BUILT ${2:+--bins "$2"}
     fi
     if [ "$1" = dvs128 ]; then rm -rf $RAW/dvs128/DvsGesture; fi  # unpacked copy only; the archive stays
     touch "$done_file"
@@ -159,7 +158,10 @@ if [ $RUN = pilot ]; then
 fi
 
 for name in "${DATASETS[@]}"; do download "$name"; done
-for name in "${DATASETS[@]}"; do build "$name"; done
+for name in "${DATASETS[@]}"; do
+    build "$name"
+    [ "$name" != dvs128 ] || build dvs128 16  # for networks 2 and 3
+done
 
 if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it stays unseen until the study
     for name in "${DATASETS[@]}"; do
@@ -170,7 +172,17 @@ if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it s
     exit
 fi
 
-for name in "${DATASETS[@]}"; do say "Training the network: $name"; benchmark "$name" --train; done
+# SHD searches made by the earlier version of "rivals" belong to the study; the results file comes last, as a sign that
+# the copy is complete
+if [ -f results/rivals/shd_results.json ] && [ ! -f $OUTPUT/shd_results.json ]; then
+    mkdir -p $OUTPUT/networks $OUTPUT/traces
+    cp results/rivals/networks/shd_*.pt $OUTPUT/networks/
+    cp -r results/rivals/traces/shd $OUTPUT/traces/
+    cp results/rivals/shd_results.json $OUTPUT/
+fi
+
+for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train; done
+[ $SEARCH = yes ] || exit 0
 for name in "${DATASETS[@]}"; do say "Running the searches: $name"; benchmark "$name" $METHODS; done
 report
 say "Finished. Results: $OUTPUT/, figures: $FIGURES/"

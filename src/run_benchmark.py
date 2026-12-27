@@ -1,4 +1,4 @@
-"""Benchmark: one frozen network per dataset, and the same 620 tries on it for every method and every search seed.
+"""Benchmark: frozen networks, and the same 620 tries on them for every method and every search seed.
 
 Searches do not depend on each other, so several run side by side, each in its own process with its own copy of the
 network. A search gives the same result alone and in company; only the waiting time changes.
@@ -34,16 +34,17 @@ from afdc_optimizer import (
     run_pso, sop_excess,
 )
 from foresight import run_afdc, run_pso_foresight, run_random_foresight
-from snn_eval import digest_tensors, fit_logits, load_splits
-from study_report import DATASETS, FAMILIES, SEEDS, print_report
-from train_networks import RECIPES, TRAIN_SEED, get_benchmark
+from rivals import run_cma_es, run_nsga2, run_one_factor, run_threshold_balancing
+from snn_eval import STEPS, digest_tensors, fit_logits, load_splits
+from study_plan import BUDGETS, DATASETS, DETERMINISTIC, NETWORKS, RIVALS, SEEDS, parts
+from study_report import load_states, print_report
+from train_networks import TARGET, TRAIN_SEED, get_benchmark, recipe_of
 
 PILOT = dict(seeds=2, generations=5, train_seed=900)  # small test of the whole chain on a network outside the study
-BUDGETS = {"nmnist": 0.75, "shd": 0.80, "dvs128": 0.80, "fmnist": 0.75}  # SOP budget / starting SOPs
 SIDE_BY_SIDE = {"nmnist": 8, "shd": 8, "dvs128": 3, "fmnist": 4}  # most searches at once; more add nothing once the GPU is busy
 SG_LR = 0.001
-SOURCES = ("afdc_optimizer.py", "feasibility_step.py", "foresight.py", "lif.py", "run_benchmark.py", "snn_eval.py",
-           "torch_conv.py", "train_networks.py")
+SOURCES = ("afdc_optimizer.py", "feasibility_step.py", "foresight.py", "lif.py", "rivals.py", "run_benchmark.py",
+           "snn_eval.py", "torch_conv.py", "train_networks.py")
 FORESIGHT = (run_afdc, run_pso_foresight, run_random_foresight)
 ARMS = {
     "afdc": (run_afdc, {}),
@@ -52,6 +53,11 @@ ARMS = {
     "pso": (run_pso, {}),
     "bo": (run_bayesian_opt, {}),
     "sg_threshold": (None, {}),  # gradient based, see run_threshold
+    "cma_es": (run_cma_es, {}),
+    "nsga2": (run_nsga2, {}),
+    # Rules that tune one number
+    "one_factor": (run_one_factor, {}),
+    "threshold_balancing": (run_threshold_balancing, {}),
     # AFDC with one part taken out
     "theta_only": (run_afdc, dict(tune_beta=False)),
     "no_pairing": (run_afdc, dict(paired=False)),
@@ -61,6 +67,11 @@ ARMS = {
     # A standard method with AFDC's start and foresight
     "pso_foresight": (run_pso_foresight, {}),
 }
+
+
+def has_band(cfg):
+    """One part of the study runs without the firing-rate check."""
+    return cfg.r_max < 1
 
 
 class Ledger:
@@ -84,7 +95,7 @@ class Ledger:
 
     def evaluate(self, z):
         th, be = decode(z, self.bench.theta, self.bench.beta, self.cfg)
-        metrics, record = self.bench.evaluate(th, be)
+        metrics, record = self.bench.evaluate(th, be, screen=has_band(self.cfg))
         self.charge(record, th, be)
         if metrics is not None:
             self.scored.append((np.array(z), metrics))
@@ -181,8 +192,11 @@ def run_arm(method, seed, bench, cfg):
         solver, options = ARMS[method]
         if solver in FORESIGHT:
             options = dict(options, response=lambda: bench.response, labels=bench.val[1].numpy())
+        elif solver is run_threshold_balancing:
+            options = dict(theta0=bench.theta, potentials=bench.potentials())
         result = solver(ledger.evaluate, 2 * len(bench.theta), bench.n_val, rng, cfg, **options)
-    if not ledger.limit == len(ledger.records) == result.n_evals == len(result.curve_sop):
+    used = len(ledger.records)
+    if not used == result.n_evals == len(result.curve_sop) or (used < ledger.limit and method not in DETERMINISTIC):
         raise RuntimeError("Mismatch between charged slots and solver trace")
     if sum(r["status"] == "RATE_REJECTED" for r in ledger.records) != result.n_rejected:
         raise RuntimeError("Evaluator and solver disagree about the rate gate")
@@ -192,28 +206,34 @@ def run_arm(method, seed, bench, cfg):
     return result, ledger
 
 
-def protocol(bench, train_seed, cfg, pilot, methods):
-    """Fingerprint of everything that can change a result. The number of seeds is not part of it, so seeds can be added."""
+def fingerprint(meta):
+    return hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()
+
+
+def describe(bench, train_seed, recipe, cfg, pilot, methods):
+    """Everything that can change a result. The number of seeds is not part of it, so seeds can be added."""
     source = hashlib.sha256()
     for file in SOURCES:
         source.update(Path(__file__).with_name(file).read_bytes())
-    meta = dict(dataset=bench.name, config=asdict(cfg), methods=methods, pilot=pilot, sg_lr=SG_LR,
-                recipe=RECIPES.get(bench.name), train_seed=train_seed, weights=digest_tensors(bench.model.state_dict().values()),
+    return dict(dataset=bench.name, config=asdict(cfg), methods=list(methods), pilot=pilot, sg_lr=SG_LR,
+                recipe=recipe, train_seed=train_seed, weights=digest_tensors(bench.model.state_dict().values()),
                 batch=bench.batch, microbatch=bench.microbatch, code=source.hexdigest(),
                 split=digest_tensors([*bench.fit, *bench.val, *bench.test]),
                 torch=str(torch.__version__), numpy=np.__version__, cuda=torch.version.cuda,
                 device=torch.cuda.get_device_name(bench.device) if bench.device.type == "cuda" else str(bench.device))
-    return hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest(), meta
 
 
-def saving_curve(records, start_sop, floor):
-    """Best energy saving (%) after each try, counting only tries that hold the floor and the firing band."""
+def saving_curve(records, start_sop, floor, tries):
+    """Best energy saving (%) after each try, counting only tries that hold the floor and the firing band.
+
+    A method that stops early keeps its last value.
+    """
     best, curve = 0.0, []
     for record in records:
         if record["status"] == "SCORED" and record["correct"] >= floor:
             best = max(best, 100 * (1 - record["sop"] / start_sop))
         curve.append(best)
-    return curve
+    return curve + [best] * (tries - len(curve))
 
 
 def _metrics(bench, cfg, val, test):
@@ -238,11 +258,27 @@ def _save(path, state):
     tmp.replace(path)
 
 
-def _resume(path, key):
+def _check_saved_tries(bench, cfg, rows, folder):
+    """Methods can be added to finished searches only if the new code still measures exactly the same.
+
+    One saved try of every finished method is measured again.
+    """
+    for row in {r["method"]: r for r in rows}.values():
+        with gzip.open(folder / row["trace"], "rt") as saved:
+            record = next(r for r in reversed(json.load(saved)["records"]) if r["status"] == "SCORED")
+        _, again = bench.evaluate(np.array(record["theta"]), np.array(record["beta"]), screen=has_band(cfg))
+        if any(record[key] != again.get(key) for key in ("spikes", "correct", "sop")):
+            raise ValueError(f"Protocol changed: a saved try of {row['method']} no longer gives the saved numbers")
+
+
+def _resume(path, meta, bench, cfg):
+    """Continue a saved run, or add methods to it. Finished searches stay as they are."""
     state = json.loads(path.read_text())
-    if state["protocol_id"] != key:
-        raise ValueError(f"Protocol changed (code, data, network, library versions or GPU). Move {path.parent} away to start "
-                         "again; earlier results are never mixed with new ones")
+    old = state["manifest"]
+    changed = [key for key in old if key not in ("code", "methods") and old[key] != json.loads(json.dumps(meta[key]))]
+    if changed or not set(old["methods"]) <= set(meta["methods"]):
+        raise ValueError(f"Protocol changed ({', '.join(changed) or 'methods'}). Move {path} away to start again; "
+                         "results under different conditions are never mixed")
     done = set()
     for row in state["rows"]:
         pair = row["method"], row["seed"]
@@ -250,10 +286,16 @@ def _resume(path, key):
         if pair in done or not trace.is_file() or hashlib.sha256(trace.read_bytes()).hexdigest() != row["trace_sha256"]:
             raise ValueError(f"Duplicate row, or no matching audit log, for {pair}")
         done.add(pair)
+        row.setdefault("code", old["code"])
+    if old["code"] != meta["code"]:
+        _check_saved_tries(bench, cfg, state["rows"], path.parent)
+    if state["protocol_id"] != fingerprint(meta):
+        state.setdefault("earlier_protocol_ids", []).append(state["protocol_id"])
+        state.update(manifest=meta, protocol_id=fingerprint(meta))
     return state, done
 
 
-def search(bench, method, seed, cfg, key, weights, folder):
+def search(bench, method, seed, cfg, key, weights, folder, file):
     """One complete search and its audit log. Returns the finished row of the results file."""
     clock = time.perf_counter()
     res, ledger = run_arm(method, seed, bench, cfg)
@@ -266,12 +308,12 @@ def search(bench, method, seed, cfg, key, weights, folder):
     start = ledger.scored[0][1]
     floor = floor_correct_count(start[1], bench.n_val, cfg.delta)
     row.update(method=method, seed=seed, theta=th.tolist(), beta=be.tolist(), elapsed_seconds=elapsed,
-               curve_saving=saving_curve(ledger.records, start[2], floor), forward_units=ledger.units,
+               curve_saving=saving_curve(ledger.records, start[2], floor, ledger.limit), forward_units=ledger.units,
                backward_passes=sum(r.get("backward_passes", 0) for r in ledger.records))
     for field in ("n_evals", "n_rejected", "feasible", "acc_floor_held", "hom_held", "sop_budget_held",
                   "b_sop", "eps_final"):
         row[field] = getattr(res, field)
-    row["trace"] = f"traces/{bench.name}/{method}_{seed:02d}.json.gz"
+    row["trace"] = f"traces/{file}/{method}_{seed:02d}.json.gz"
     audit = folder / row["trace"]
     audit.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(audit, "wt") as out:
@@ -282,8 +324,11 @@ def search(bench, method, seed, cfg, key, weights, folder):
 
 # ---- Running searches side by side -----------------------------------------------------------------------------------
 
-def open_network(name, data_dir, folder, train_seed, device):
-    return get_benchmark(name, load_splits(name, data_dir), train_seed, folder, device)
+def open_network(name, data_dir, folder, network, device, pilot=False):
+    recipe = recipe_of(name, network)
+    splits = load_splits(name, data_dir, recipe.get("model", {}).get("steps", STEPS))
+    first_seed = PILOT["train_seed"] if pilot else TRAIN_SEED
+    return get_benchmark(name, splits, first_seed + network - 1, folder, device, recipe)
 
 
 def make_repeatable():
@@ -346,32 +391,41 @@ def side_by_side(jobs, workers, source):
         pool.shutdown(cancel_futures=True)
 
 
-def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
-    """Every finished search is saved at once, so the run can stop at any time and later continue where it left off."""
-    methods = list(FAMILIES["Standard methods"]) if rivals else list(ARMS)
-    planned = PILOT["seeds"] if pilot else SEEDS[name]
-    shorter = dict(n_generations=PILOT["generations"]) if pilot else {}
-    cfg = AFDCConfig(sop_budget_ratio=BUDGETS[name], **shorter)
-    folder = Path(output)
-    path = folder / f"{name}_results.json"
-    source = name, data_dir, folder / "networks", PILOT["train_seed"] if pilot else TRAIN_SEED, device
+def reaches_target(name, network, bench, start):
+    return network == 1 or start[1] >= TARGET.get(name, 0) * bench.n_val
+
+
+def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
+    """Run what is missing of one part. Every finished search is saved at once, so the run can stop at any time."""
+    planned = PILOT["seeds"] if pilot else part.seeds
+    limits = dict(sop_budget_ratio=BUDGETS[name], **(dict(n_generations=PILOT["generations"]) if pilot else {}))
+    cfg = AFDCConfig(**{**limits, **part.limits})
+    folder, file = Path(output), part.file(name)
+    path = folder / f"{file}_results.json"
+    source = name, data_dir, folder / "networks", part.network, device, pilot
     bench, train_seed = open_network(*source)
-    key, meta = protocol(bench, train_seed, cfg, pilot, methods)
+    start, _ = bench.evaluate(bench.theta, bench.beta)
+    if not pilot and not reaches_target(name, part.network, bench, start):
+        print(f"{file}: SKIPPED. Network {train_seed} has {100 * start[1] / bench.n_val:.1f} % of the validation clips right, "
+              f"below the target of {100 * TARGET[name]:.0f} %", flush=True)
+        return
+    meta = describe(bench, train_seed, recipe_of(name, part.network), cfg, pilot, part.methods)
+    key = fingerprint(meta)
     if path.exists():
-        state, done = _resume(path, key)
+        state, done = _resume(path, meta, bench, cfg)
     else:
-        start, _ = bench.evaluate(bench.theta, bench.beta)
         test, _ = bench.evaluate(bench.theta, bench.beta, test=True)
         network = dict(train_seed=train_seed, theta=bench.theta.tolist(), beta=bench.beta.tolist(),
                        **_metrics(bench, cfg, start, test))
         state, done = dict(protocol_id=key, manifest=meta, planned_seeds=planned, network=network, rows=[]), set()
     state["planned_seeds"] = max(state["planned_seeds"], seeds or 0)
     _save(path, state)
-    # Seed by seed, so an unfinished run already holds complete comparisons.
-    jobs = [(method, seed, cfg, key, meta["weights"], folder) for seed in range(seeds or planned) for method in methods
-            if (method, seed) not in done]
+    jobs = [(method, seed, cfg, key, meta["weights"], folder, file) for seed in range(seeds or planned)
+            for method in part.methods if (method, seed) not in done and not (seed and method in DETERMINISTIC)
+            and not (rivals and method not in RIVALS)]
+    jobs.sort(key=lambda job: job[0] not in RIVALS)  # their results stay valid if AFDC changes later, so they come first
     workers = workers or searches_at_once(bench)
-    print(f"{name}: {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
+    print(f"{file}: {part.title} · {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
 
     clock = time.perf_counter()
     if workers == 1:
@@ -382,25 +436,36 @@ def run_suite(name, data_dir, output, device, *, seeds=None, workers=None, pilot
             torch.cuda.empty_cache()
         finished = side_by_side(jobs, workers, source) if jobs else ()
     for count, row in enumerate(finished, 1):
-        state["rows"].append(dict(row, side_by_side=workers))
-        state["rows"].sort(key=lambda r: (r["seed"], methods.index(r["method"])))
+        state["rows"].append(dict(row, side_by_side=workers, code=meta["code"]))
+        state["rows"].sort(key=lambda r: (r["seed"], part.methods.index(r["method"])))
         _save(path, state)
         hours = (time.perf_counter() - clock) / 3600
         print(f"{count}/{len(jobs)} seed {row['seed']} {row['method']}: {row['curve_saving'][-1]:.1f} % saved on validation, "
               f"{row['n_rejected']} rejected, {row['elapsed_seconds']:.0f} s · about {hours * (len(jobs) - count) / count:.1f} h left",
               flush=True)
-    if pilot:
-        check_pilot(name, source, folder, cfg, state, workers, hours if jobs and not done else None)
-    else:
-        print_report(name, state)
+    if pilot and jobs:
+        longer = AFDCConfig().n_generations / cfg.n_generations
+        searches = sum(1 if method in DETERMINISTIC else part.seeds for method in part.methods)
+        print(f"In the study, {file} will take roughly {hours / len(jobs) * longer * searches:.1f} hours if nothing of it is "
+              "finished, training not included.")
+    if pilot and not part.label:
+        check_pilot(source, folder, cfg, state, workers)
 
 
-def check_pilot(name, source, folder, cfg, state, workers, hours):
-    """Does a search give the same result alone and side by side, what does company gain, and how long is the study?"""
+def run_suite(name, data_dir, output, device, *, pilot=False, rivals=False, **options):
+    for part in parts(name):
+        if (pilot and part.network > 2) or (rivals and not set(part.methods) & set(RIVALS)):
+            continue  # network 3 is trained like network 2, so the pilot leaves it out
+        run_part(part, name, data_dir, output, device, pilot=pilot, rivals=rivals, **options)
+    print_report(name, load_states(name, Path(output)))
+
+
+def check_pilot(source, folder, cfg, state, workers):
+    """Does a search give the same result alone and side by side, and what does company gain?"""
     bench, _ = open_network(*source)
     rows = {(r["method"], r["seed"]): r for r in state["rows"]}
     repeats, alone, together = {}, 0.0, 0.0
-    for method in ("afdc", "pso", "bo", "sg_threshold"):
+    for method in ("afdc", "pso", "bo", "sg_threshold", "cma_es"):
         clock = time.perf_counter()
         _, ledger = run_arm(method, 0, bench, cfg)
         alone += time.perf_counter() - clock
@@ -411,20 +476,19 @@ def check_pilot(name, source, folder, cfg, state, workers, hours):
           + ", ".join(f"{method} {'identical' if same else 'DIFFERENT'}" for method, same in repeats.items()))
     if workers > 1:
         print(f"{workers} searches at once get {workers * alone / together:.1f} times as much done as one at a time.")
-    if hours is not None:
-        full = AFDCConfig()
-        tries = full.n_agents * (full.n_generations + 1) / (cfg.n_agents * (cfg.n_generations + 1))
-        print(f"The study will take roughly {hours * tries * SEEDS[name] / PILOT['seeds']:.1f} hours on {name}, training not included.")
 
 
 def train(name, data_dir, output, device):
-    """Train the network if it is missing and check it. No search and no test clips."""
-    bench, seed = open_network(name, data_dir, Path(output) / "networks", TRAIN_SEED, device)
-    start, _ = bench.evaluate(bench.theta, bench.beta)
-    if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
-        raise ValueError("Cached and uncached metrics disagree")
-    print(f"{name}: network {seed} ready, {start[1]}/{bench.n_val} validation clips correct, "
-          f"firing rates {[round(r, 3) for r in start[3]]}", flush=True)
+    """Train the networks that are missing and check them. No search and no test clips."""
+    for network in NETWORKS:
+        bench, seed = open_network(name, data_dir, Path(output) / "networks", network, device)
+        start, _ = bench.evaluate(bench.theta, bench.beta)
+        if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
+            raise ValueError("Cached and uncached metrics disagree")
+        verdict = "" if reaches_target(name, network, bench, start) else \
+            f" · BELOW THE TARGET of {100 * TARGET[name]:.0f} %, no search will run on it"
+        print(f"{name}: network {network} (training seed {seed}) ready, {100 * start[1] / bench.n_val:.1f} % of {bench.n_val} "
+              f"validation clips right, firing rates {[round(r, 3) for r in start[3]]}{verdict}", flush=True)
 
 
 def main():
@@ -432,11 +496,11 @@ def main():
     parser.add_argument("dataset", choices=DATASETS)
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results/study"))
-    parser.add_argument("--seeds", type=int, help=f"Searches per method; more can be added later. Planned (0): {SEEDS}")
+    parser.add_argument("--seeds", type=int, help=f"Searches per method; more can be added later. Planned (0): {SEEDS}, 10 in the smaller parts")
     parser.add_argument("--workers", type=int, help="Searches at once. 0: what the processor and the GPU allow")
-    parser.add_argument("--train", action="store_true", help="Only train and check the network; no search, no test clips")
-    parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on another network")
-    parser.add_argument("--rivals", action="store_true", help="Only the standard methods, without AFDC and its variants")
+    parser.add_argument("--train", action="store_true", help="Only train and check the networks; no search, no test clips")
+    parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on other networks")
+    parser.add_argument("--rivals", action="store_true", help="Only the standard methods; AFDC and its variants can follow later")
     args = parser.parse_args()
     if args.pilot and args.rivals:
         parser.error("The pilot tests all methods")

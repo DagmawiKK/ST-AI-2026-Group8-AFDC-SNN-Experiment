@@ -237,8 +237,8 @@ def read_aedat(content: bytes):
     return (data >> 17) & 0x1FFF, (data >> 2) & 0x1FFF, (data >> 1) & 1, time
 
 
-def prepare_dvs128(root: Path, processed: Path):
-    """DVS128 Gesture from IBM's original recordings: 10 equal time bins per gesture on a 64 x 64 x 2 grid.
+def prepare_dvs128(root: Path, processed: Path, n_bins: int = DVS_BINS):
+    """DVS128 Gesture from IBM's original recordings: equal time bins per gesture on a 64 x 64 x 2 grid.
 
     Every labelled gesture is used from start to end. Splits never share a
     person: 1, 4, 15 and 18 are held out of IBM's training list for
@@ -256,12 +256,13 @@ def prepare_dvs128(root: Path, processed: Path):
             gestures = np.loadtxt(folder / f"{stem}_labels.csv", delimiter=",", skiprows=1, dtype=np.int64, ndmin=2)
             for label, start, stop in gestures:
                 first, last = np.searchsorted(time, (start, stop))
-                bins = (time[first:last].astype(np.int64) - start) * DVS_BINS // (stop - start)
-                cells = np.bincount(bins * size * size * 2 + pixel[first:last], minlength=DVS_BINS * size * size * 2)
-                counts.append(np.minimum(cells, 255).astype(np.uint8).reshape(DVS_BINS, -1))
+                bins = (time[first:last].astype(np.int64) - start) * n_bins // (stop - start)
+                cells = np.bincount(bins * size * size * 2 + pixel[first:last], minlength=n_bins * size * size * 2)
+                counts.append(np.minimum(cells, 255).astype(np.uint8).reshape(n_bins, -1))
                 labels.append(label - 1)
                 parts.append("test" if split == "test" else "val" if person in DVS_VAL_PEOPLE else "fit")
-    _save_counts(processed / "dvs128.npz", counts, labels, parts)
+    file = "dvs128.npz" if n_bins == DVS_BINS else f"dvs128_{n_bins}.npz"
+    _save_counts(processed / file, counts, labels, parts)
 
 
 def parse_dvs_array(obj):
@@ -499,9 +500,12 @@ def main():
     parser.add_argument("dataset", choices=("nmnist", "shd", "dvs128"))
     parser.add_argument("--raw", type=Path, default=Path("data"), help="Folder that holds the official files, at any depth")
     parser.add_argument("--output", type=Path, default=Path("data/processed"))
+    parser.add_argument("--bins", type=int, default=DVS_BINS, help="Time bins per gesture, DVS128 only")
     args = parser.parse_args()
-    build = {"nmnist": prepare_nmnist, "shd": prepare_shd, "dvs128": prepare_dvs128}[args.dataset]
-    build(args.raw, args.output)
+    if args.dataset == "dvs128":
+        prepare_dvs128(args.raw, args.output, args.bins)
+    else:
+        {"nmnist": prepare_nmnist, "shd": prepare_shd}[args.dataset](args.raw, args.output)
     print(f"{args.dataset}: built from the official files in {args.output}")
 
 

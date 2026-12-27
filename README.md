@@ -22,35 +22,36 @@ Selection uses the accuracy floor and the firing band. Energy is what AFDC minim
 
 ## Benchmark
 
-The design follows the first version of the paper: one frozen network per dataset and many independent searches on it, 620 tries each. 30 searches per method on N-MNIST, 15 on DVS128 Gesture and 15 on Fashion-MNIST, for 11 methods. Methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
+Many independent searches on frozen networks, 620 tries each. The main comparison has 15 methods on one network per dataset, with 30 searches per method on N-MNIST and 15 on SHD, DVS128 Gesture and Fashion-MNIST. Smaller parts with 10 searches per method add two more networks per dataset, other accuracy limits (0.5 and 2 points), other energy budgets (0.6 and 0.9) and AFDC without the firing-rate check. All parts are listed in [`src/study_plan.py`](src/study_plan.py); methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
 
 ### On a server
 
-One script downloads the official files with `curl`, checks them, builds the data, trains one network per dataset, runs every method and makes the tables:
+One script downloads the official files with `curl`, checks them, builds the data, trains three networks per dataset, runs every method and makes the tables:
 
 ```bash
 bash run_server.sh pilot                    # first: a short test of everything
+bash run_server.sh train                    # only train the networks and show their accuracy
 nohup bash run_server.sh > run.log 2>&1 &   # the study; follow it with: tail -f run.log
 bash run_server.sh dvs128                   # only some datasets
 SEEDS=30 bash run_server.sh dvs128          # add searches later; finished ones are kept
-bash run_server.sh rivals shd               # only DE, PSO, BO and SG threshold, here on SHD
+bash run_server.sh rivals                   # everything except AFDC and its variants, which can follow later
 ```
 
 Searches do not depend on each other, so several run at once, each in its own process with one processor core: up to 8 on N-MNIST and SHD, 3 on DVS128 and 4 on Fashion-MNIST, fewer if the processor or the GPU memory does not allow it. `WORKERS=2` sets the number by hand. The results do not depend on it.
 
-`rivals` runs the standard methods without AFDC and its variants and keeps them apart from the study, in `results/rivals/` and `figures/rivals/`. SHD was added this way on 27 December 2026, after the study; it needs `h5py`.
+Finished searches are never repeated. Methods, networks and limits that were added to the plan later join the results in `results/study/`, after a check that the code still gives exactly the saved numbers. Networks 2 and 3 are only searched if they reach 90 % on validation (no such target on SHD). SHD needs `h5py`.
 
-The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats four searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
+The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST, SHD and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats five searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long each part of the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
 
 To use a Python that already has PyTorch, put `PYTHON=python3` before `bash`. The study needs the same one from start to end.
 
-It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for DVS128 and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time with `pkill -f run_server.sh; pkill -f run_benchmark.py`: the same command resumes downloads and keeps the trained networks and finished searches. Results of different code, data, networks, library versions or GPU types are never mixed.
+It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for DVS128 and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time with `pkill -f run_server.sh; pkill -f run_benchmark.py`: the same command resumes downloads and keeps the trained networks and finished searches. Results of different data, networks, settings, library versions or GPU types are never mixed, and every result records the code that made it.
 
 ### Step by step
 
 ```bash
 python3 src/data.py nmnist --raw FOLDER        # build the data once from the official files
-python3 src/run_benchmark.py nmnist --train    # train and check the network; no search
+python3 src/run_benchmark.py nmnist --train    # train and check the networks; no search
 python3 src/run_benchmark.py nmnist --seeds 1  # one search per method
 python3 src/run_benchmark.py nmnist            # all planned searches; continues where it stopped
 python3 src/study_report.py                    # tables, tests and figures
@@ -61,7 +62,7 @@ On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every s
 | Dataset | Official files | Fit / validation / test | Input |
 |---|---|---|---|
 | [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 x 30 ms, 17 x 17 x 2, on/off |
-| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2, log counts |
+| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins (16 for networks 2 and 3), 64 x 64 x 2, log counts |
 | [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels, log counts |
 | Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
 
@@ -69,7 +70,8 @@ On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every s
 
 | Where | What |
 |---|---|
-| `results/study/<dataset>_results.json` | Every run: settings found, accuracy, energy, saving after every try; code fingerprint, library versions and GPU |
+| `results/study/<dataset>_results.json` | Every run of the main comparison: settings found, accuracy, energy, saving after every try; code fingerprint, library versions and GPU |
+| `results/study/<dataset>_<part>_results.json` | The same for the smaller parts: `net2`, `net3`, `floor0.5`, `floor2`, `budget0.6`, `budget0.9`, `noband` |
 | `results/study/traces/` | Log of every single try of every run |
 | `results/study/networks/` | The trained networks. Keep them: retraining on another GPU can give slightly different ones |
 | `results/study/report.md` | Tables: fitness, gap to the best known answer, Wilcoxon tests, ablation |
@@ -98,7 +100,9 @@ All stochastic methods share one frozen checkpoint, fixed stratified splits, and
 - `src/afdc_optimizer.py` — First version of AFDC, Deb feasibility rules, and derivative-free baselines (Standard DE, PSO, Constrained BO)
 - `src/feasibility_step.py` — Local least-squares fit used by foresight, and an earlier mutation step that is no longer part of the benchmark
 - `src/snn_eval.py` — SNN models, fixed data splits, exact pre-scoring batch-wise firing-rate screen, and SOP counters
-- `src/train_networks.py` — The network of each dataset, trained with a fixed recipe
+- `src/train_networks.py` — The networks of each dataset, trained with fixed recipes
+- `src/study_plan.py` — What the study consists of: datasets, methods, networks, limits, numbers of searches
+- `src/rivals.py` — CMA-ES, NSGA-II, one factor for all thresholds, and threshold balancing
 - `src/run_benchmark.py` — Resumable benchmark runner: searches side by side, data/code protocol hashing and surrogate-gradient threshold comparator
 - `src/study_report.py` — Tables, paired tests and figures of the benchmark
 - `src/benchmark_report.py`, `src/plot_results.py` — Tables and figures of the archived results

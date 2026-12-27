@@ -29,8 +29,12 @@ _INIT_RAW = math.log(((_INIT_BETA - BETA_FLOOR) / BETA_SPAN) / (1.0 - (_INIT_BET
 class HardSpike(torch.autograd.Function):
     """Hard threshold in the forward pass, paper surrogate in the backward pass."""
 
+    watch = None  # if set, it is called with every membrane potential before the threshold is applied
+
     @staticmethod
     def forward(ctx, membrane, theta):
+        if HardSpike.watch is not None:
+            HardSpike.watch(membrane)
         ctx.save_for_backward(membrane, theta)
         return (membrane >= theta).to(dtype=membrane.dtype)
 
@@ -62,7 +66,7 @@ class ConvLIFNet(nn.Module):
         self.classes = classes
         self.height = height
         self.width = width
-        self.channels = channels
+        self.channels = (channels,) * max_blocks if isinstance(channels, int) else tuple(channels)  # of every block
         self.hidden = hidden
         convs = []
         bns = []
@@ -73,17 +77,18 @@ class ConvLIFNet(nn.Module):
         h, w = height, width
         while h >= 4 and w >= 4 and len(convs) < max_blocks:
             spatial.append((h, w))
-            convs.append(nn.Conv2d(in_ch, channels, kernel_size=3, padding=1, bias=False))
-            bns.append(nn.BatchNorm2d(channels))
+            out_ch = self.channels[len(convs)]
+            convs.append(nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1, bias=False))
+            bns.append(nn.BatchNorm2d(out_ch))
             beta_raw.append(nn.Parameter(torch.tensor(_INIT_RAW, dtype=torch.float32)))
             theta.append(nn.Parameter(torch.tensor(1.0, dtype=torch.float32), requires_grad=False))
-            in_ch = channels
+            in_ch = out_ch
             h //= 2
             w //= 2
         self.convs = nn.ModuleList(convs)
         self.bns = nn.ModuleList(bns)
         self.spatial = spatial
-        self.flat = channels * h * w
+        self.flat = in_ch * h * w
         self.fc1 = nn.Linear(self.flat, hidden)
         self.fc2 = nn.Linear(hidden, classes)
         beta_raw.append(nn.Parameter(torch.tensor(_INIT_RAW, dtype=torch.float32)))
@@ -102,7 +107,7 @@ class ConvLIFNet(nn.Module):
         return torch.stack([self.retention(i) for i in range(len(self.beta_raw))])
 
     def neuron_counts(self):
-        counts = [self.channels * h * w for h, w in self.spatial]
+        counts = [c * h * w for c, (h, w) in zip(self.channels, self.spatial)]
         counts.extend((self.hidden, self.classes))
         return counts
 

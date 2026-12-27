@@ -61,11 +61,25 @@ Paired two-sided Wilcoxon signed-rank tests over the search seeds, AFDC against 
 
 PSO with our foresight and random children with our foresight are expected to come close to AFDC. The claim is about foresight, not about differential evolution as its carrier. On DVS128 every method lost 5 to 6 points on unseen people in the local test although the validation floor held, and the same is expected here.
 
-## Added after the study: SHD
+## Added after the study
 
-Added on 27 December 2026, after the results on the first three datasets were known. The code changed for it, so new searches cannot be mixed with the finished ones on N-MNIST, DVS128 and Fashion-MNIST.
+Written on 27 December 2026, after the results of N-MNIST, DVS128 and Fashion-MNIST above were known and before any of the runs below, in answer to a review of the paper. The finished searches stay as they are and are not repeated. `src/study_plan.py` lists every part; everything not named here follows the rules above.
 
-- **What runs.** The four standard methods (DE, PSO, Bayesian optimization, surrogate-gradient thresholds) on the Spiking Heidelberg Digits: 15 searches each on one network (training seed 1200), 620 tries, SOP budget 0.80. All other rules, limits and measures are those above.
-- **Why without AFDC.** A new version of AFDC is being developed. It will run later on the same frozen network, under the same limits and with the same search seeds.
-- **Data.** Speakers 6, 7 and 8 form the validation set (2,006 clips); speakers 4 and 5, who appear only in the official test file, form the test set (1,840 clips).
-- **What is already known.** SHD was used while AFDC was developed, so it is not an unseen dataset for AFDC. On practice networks every method lost several points of accuracy on new speakers although the validation floor held. The same is expected here.
+| Part | What runs | Searches per method |
+|---|---|---|
+| Main comparison | Four more standard methods on network 1, and all methods on SHD | as many as AFDC has there: 30 on N-MNIST, 15 on the others |
+| Networks 2 and 3 | AFDC and all standard methods on two more networks per dataset | 10 |
+| Accuracy limits | 0.5 and 2 points instead of 1: AFDC, DE, PSO, BO on network 1 | 10 |
+| Energy budgets | 0.6 and 0.9 of the start: DE, PSO, BO on network 1 | 10 |
+| No firing-rate check | AFDC on network 1 without the 2–35 % band | 10 |
+
+- **Added methods.** CMA-ES and NSGA-II with the settings of their authors, written for this study (`src/rivals.py`). Two rules that tune one number in at most 31 tries: one common factor for all thresholds, and percentile threshold balancing (Diehl et al. 2015; Rueckauer et al. 2017), which sets every threshold to the same percentile of its layer's membrane potentials. The percentiles are measured once on 1,000 training clips without labels; this is not counted as a try. Both rules make no random choice, so one search stands for every seed. The added methods form their own group for the Holm correction, so the p-values of the first comparison do not change.
+- **Networks 2 and 3.** Training seeds 1201 and 1202. DVS128 gets 16 time bins instead of 10, wider deep layers, ten output neurons per class, mirrored and shifted training clips and 200 epochs: on practice networks most errors were between clockwise and counter-clockwise circles, which bins of about 0.6 s blur. Fashion-MNIST gets mirrored and shifted images and 40 epochs. In both, firing rates outside 4–30 % cost extra during training. N-MNIST and SHD keep the recipe of network 1. The new recipes were written without a test run.
+- **Target accuracy.** Networks 2 and 3 need 90 % on validation on N-MNIST, DVS128 and Fashion-MNIST. A network below the target gets no search and is reported; it is not replaced by a luckier seed. SHD has no target: new speakers are much harder there, and practice networks stayed well below 90 % on validation.
+- **Energy budgets.** The budget does not enter AFDC's search. Its searches of the main comparison, seeds 0 to 9, are therefore compared under every budget.
+- **Fashion-MNIST with the input layer.** The first layer multiplies real-valued pixels, 107,584 multiply-and-adds per image. They are counted at 4.6 pJ against 0.9 pJ per SOP (45 nm; Horowitz 2014). This is an estimate, like all energies here.
+- **Adding to finished results.** New searches join a finished file only if data split, network, settings, library versions and GPU are the same and one saved try of every finished method, measured again, gives exactly the saved numbers. Every row records the code that made it.
+- **Order.** Standard methods run before AFDC and its variants. If AFDC changes later, only its own searches have to be repeated, and the changed version gets a new name.
+- **SHD.** Speakers 6, 7 and 8 form the validation set (2,006 clips); speakers 4 and 5, who appear only in the official test file, the test set (1,840 clips). SOP budget 0.80. SHD was used while AFDC was developed, so it is not an unseen dataset for AFDC. On practice networks every method lost several points on new speakers although the validation floor held, and the same is expected here.
+
+Still open: the gap between validation and unseen clips. It is measured in every part, and nothing is done about it yet.

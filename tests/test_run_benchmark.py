@@ -17,8 +17,9 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from snn_eval import Benchmark, digest_tensors
-from run_benchmark import ARMS, Ledger, _keep_floor, run_arm, run_suite, searches_at_once
-from torch_conv import lif_sequence
+from run_benchmark import ARMS, Ledger, _check_saved_tries, _keep_floor, run_arm, run_part, searches_at_once
+from study_plan import DETERMINISTIC, RIVALS, Part
+from torch_conv import HardSpike, lif_sequence
 
 
 class _ToySNN(nn.Module):
@@ -44,8 +45,8 @@ def toy():
                      (x[:4], y[:4]), (x[4:], y[4:]), 2, 2)
 
 
-def open_toy(name, data_dir, folder, train_seed, device):
-    return toy(), train_seed
+def open_toy(name, data_dir, folder, network, device, pilot=False):
+    return toy(), 900 if pilot else 1200
 
 
 def open_other_toy(*source):
@@ -84,13 +85,13 @@ class TestPhase2Run(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "budget"):
             ledger.evaluate(np.full(2, .5))
 
-    def run_toy(self, folder, **options):
+    def run_toy(self, folder, methods=tuple(ARMS), network=open_toy, **options):
         small = AFDCConfig(n_agents=4, n_generations=1)
         output = io.StringIO()
         with patch("run_benchmark.AFDCConfig", return_value=small), patch.dict("run_benchmark.BUDGETS", toy=0.75), \
-                patch.dict("run_benchmark.SEEDS", toy=1), patch("run_benchmark.print_report"), \
-                patch("run_benchmark.open_network", options.pop("network", open_toy)), redirect_stdout(output):
-            run_suite("toy", None, folder, torch.device("cpu"), **options)
+                patch.dict("train_networks.RECIPES", toy={}), patch("run_benchmark.open_network", network), \
+                redirect_stdout(output):
+            run_part(Part(methods, seeds=1), "toy", None, folder, torch.device("cpu"), **options)
         return json.loads((Path(folder) / "toy_results.json").read_text()), output.getvalue()
 
     def test_an_interrupted_run_continues_and_seeds_can_be_added(self):
@@ -100,8 +101,10 @@ class TestPhase2Run(unittest.TestCase):
             path = Path(tmp) / "toy_results.json"
             path.write_text(json.dumps(dict(first, rows=first["rows"][:-2])))  # stopped before the last two searches
             saved, output = self.run_toy(tmp, seeds=2)
-            self.assertIn(f"{len(ARMS) - 2} searches done, {len(ARMS) + 2} to do", output)
-            self.assertEqual([(r["seed"], r["method"]) for r in saved["rows"]], [(s, m) for s in (0, 1) for m in ARMS])
+            repeated = [m for m in ARMS if m not in DETERMINISTIC]
+            self.assertIn(f"{len(ARMS) - 2} searches done, {len(repeated) + 2} to do", output)
+            self.assertEqual([(r["seed"], r["method"]) for r in saved["rows"]],
+                             [(0, m) for m in ARMS] + [(1, m) for m in repeated])
             self.assertEqual((first["planned_seeds"], saved["planned_seeds"]), (1, 2))
             self.assertEqual(first["protocol_id"], saved["protocol_id"])
             # 20 input spikes per clip, three synapses each, on top of the counted internal SOPs.
@@ -124,6 +127,20 @@ class TestPhase2Run(unittest.TestCase):
                 self.run_toy(tmp, seeds=2, network=open_other_toy)
             self.assertEqual(saved, json.loads(path.read_text()))
 
+    def test_methods_are_added_to_a_finished_run_of_earlier_code_without_repeating_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("run_benchmark.SOURCES", ("lif.py",)):
+                old, _ = self.run_toy(tmp, methods=("standard_de", "pso"))
+            new, output = self.run_toy(tmp)
+            self.assertIn(f"2 searches done, {len(ARMS) - 2} to do", output)
+            self.assertEqual([r for r in new["rows"] if r["method"] in ("standard_de", "pso")], old["rows"])
+            self.assertEqual(new["earlier_protocol_ids"], [old["protocol_id"]])
+            self.assertEqual({r["code"] for r in new["rows"]}, {old["manifest"]["code"], new["manifest"]["code"]})
+            other = toy()
+            other.model.gain += 1.0
+            with self.assertRaisesRegex(ValueError, "no longer gives the saved numbers"):
+                _check_saved_tries(other, AFDCConfig(), old["rows"], Path(tmp))
+
     def test_searches_side_by_side_give_the_same_results_as_one_by_one(self):
         with tempfile.TemporaryDirectory() as alone, tempfile.TemporaryDirectory() as together:
             one, _ = self.run_toy(alone, workers=1)
@@ -133,19 +150,43 @@ class TestPhase2Run(unittest.TestCase):
                 row.pop("side_by_side", None), row.pop("elapsed_seconds"), row.pop("trace_sha256")
             self.assertEqual(one, two)
 
-    def test_the_standard_methods_can_run_without_afdc(self):
+    def test_the_standard_methods_can_run_first_and_afdc_later(self):
         with tempfile.TemporaryDirectory() as tmp:
-            saved, _ = self.run_toy(tmp, rivals=True)
-        rivals = ["standard_de", "pso", "bo", "sg_threshold"]
-        self.assertEqual((saved["manifest"]["methods"], [r["method"] for r in saved["rows"]]), (rivals, rivals))
+            first, _ = self.run_toy(tmp, rivals=True)
+            self.assertEqual({r["method"] for r in first["rows"]}, set(RIVALS))
+            both, output = self.run_toy(tmp)
+        self.assertIn(f"{len(RIVALS)} searches done, {len(ARMS) - len(RIVALS)} to do", output)
+        self.assertEqual({r["method"] for r in both["rows"]}, set(ARMS))
+
+    def test_a_network_below_the_target_gets_no_search(self):
+        output, part = io.StringIO(), Part(("pso",), label="net2", network=2)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("run_benchmark.TARGET", toy=1.01), \
+                patch.dict("run_benchmark.BUDGETS", toy=0.75), patch("run_benchmark.open_network", open_toy), \
+                redirect_stdout(output):
+            run_part(part, "toy", None, tmp, torch.device("cpu"))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertIn("SKIPPED", output.getvalue())
+
+    def test_without_the_firing_rate_check_no_try_is_rejected(self):
+        small = dict(n_agents=4, n_generations=3)
+        with_check, _ = run_arm("standard_de", 0, toy(), AFDCConfig(**small))
+        without, ledger = run_arm("standard_de", 0, toy(), AFDCConfig(**small, r_min=0.0, r_max=1.0))
+        self.assertGreater(with_check.n_rejected, 0)
+        self.assertEqual((without.n_rejected, {r["status"] for r in ledger.records}), (0, {"SCORED"}))
+
+    def test_potential_levels_rise_as_the_share_above_them_falls(self):
+        levels = toy().potentials()
+        self.assertEqual(levels(0.02).shape, (1,))
+        self.assertGreater(levels(0.02)[0], levels(0.35)[0])
+        self.assertIsNone(HardSpike.watch)
 
     def test_the_pilot_repeats_searches_and_uses_another_network(self):
         with tempfile.TemporaryDirectory() as tmp:
             pilot, output = self.run_toy(tmp, pilot=True, workers=1)
         self.assertEqual((pilot["network"]["train_seed"], pilot["manifest"]["pilot"]), (900, True))
-        self.assertEqual(len(pilot["rows"]), 2 * len(ARMS))
-        self.assertIn("afdc identical, pso identical, bo identical, sg_threshold identical", output)
-        self.assertIn("The study will take roughly", output)
+        self.assertEqual(len(pilot["rows"]), 2 * len(ARMS) - len(DETERMINISTIC))
+        self.assertIn("afdc identical, pso identical, bo identical, sg_threshold identical, cma_es identical", output)
+        self.assertIn("will take roughly", output)
 
     def test_the_number_of_searches_at_once_respects_the_processor(self):
         with patch.dict("run_benchmark.SIDE_BY_SIDE", toy=8):

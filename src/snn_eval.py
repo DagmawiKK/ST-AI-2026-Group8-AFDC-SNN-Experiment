@@ -13,7 +13,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from afdc_optimizer import rate_impossible
-from torch_conv import ConvLIFNet, lif_sequence
+from torch_conv import ConvLIFNet, HardSpike, lif_sequence
 
 STEPS = 10
 # Clips per forward pass, and per gradient microbatch in the threshold baseline.
@@ -116,30 +116,31 @@ class SpeechSNN(nn.Module):
 
 
 class GestureSNN(ConvLIFNet):
-    steps = STEPS
+    """Networks 2 and 3 of the study use more time steps, wider deep layers and several output neurons per class."""
 
-    def __init__(self):
-        super().__init__(cin=2, classes=11, height=64, width=64)
-        self.neurons = tuple(self.neuron_counts())
+    def __init__(self, steps=STEPS, channels=64, votes=1):
+        super().__init__(cin=2, classes=11 * votes, height=64, width=64, channels=channels)
+        self.steps, self.outputs, self.classes = steps, 11 * votes, 11
+        self.neurons = (*self.neuron_counts()[:-1], self.outputs)
         for i in range(1, 4):
-            self.register_buffer(f"fanout{i}", _fanout(64 >> i, 64), persistent=False)
-        self.input_fanout = _fanout(64, 64).reshape(-1, 1).expand(-1, 2).reshape(-1)
+            self.register_buffer(f"fanout{i}", _fanout(64 >> i, self.channels[i]), persistent=False)
+        self.input_fanout = _fanout(64, self.channels[0]).reshape(-1, 1).expand(-1, 2).reshape(-1)
 
     def project(self, x):
-        frames = x.reshape(len(x) * STEPS, 64, 64, 2).permute(0, 3, 1, 2).contiguous()
-        return self.bns[0](self.convs[0](frames)).reshape(len(x), STEPS, 64, 64, 64)
+        frames = x.reshape(len(x) * self.steps, 64, 64, 2).permute(0, 3, 1, 2).contiguous()
+        return self.bns[0](self.convs[0](frames)).unflatten(0, (len(x), self.steps))
 
     def layers(self, current, theta, beta):
         n = len(current)
         for i in range(4):
             if i:
                 current = self.bns[i](self.convs[i](pooled))
-                current = current.reshape(n, STEPS, *current.shape[1:])
+                current = current.reshape(n, self.steps, *current.shape[1:])
             fired = lif_sequence(current, beta[i], theta[i])
             pooled = self.pool(fired.flatten(0, 1))
             yield fired, pooled, getattr(self, f"fanout{i+1}") if i < 3 else self.hidden
-        fired = lif_sequence(self.fc1(self.drop(pooled.reshape(n, STEPS, -1))), beta[4], theta[4])
-        yield fired, fired, self.classes
+        fired = lif_sequence(self.fc1(self.drop(pooled.reshape(n, self.steps, -1))), beta[4], theta[4])
+        yield fired, fired, self.outputs
         yield lif_sequence(self.fc2(fired), beta[5], theta[5]), None, 0
 
 
@@ -195,7 +196,7 @@ class Benchmark:
         return x.to(self.device, dtype=torch.float32)
 
     @torch.no_grad()
-    def evaluate(self, theta, beta, *, test=False, cached=True):
+    def evaluate(self, theta, beta, *, test=False, cached=True, screen=True):
         """Check exact attainability after every layer/batch. Never screen on test data.
 
         A scored validation run leaves the class votes of every clip and the SOPs of every layer in `response`.
@@ -215,7 +216,7 @@ class Benchmark:
                 layer_examples += end - start
                 counts[i] += int(torch.count_nonzero(fired))
                 opportunities = steps * self.model.neurons[i]
-                if not test and rate_impossible(counts[i], end * opportunities, n * opportunities):
+                if screen and not test and rate_impossible(counts[i], end * opportunities, n * opportunities):
                     return None, dict(examples=end, layer_examples=layer_examples, spikes=counts,
                                       rejected_layer=i + 1, status="RATE_REJECTED")
                 # Only sufficient statistics are retained. Positive average-pool bins count once.
@@ -234,6 +235,27 @@ class Benchmark:
         return metrics, dict(examples=n, layer_examples=layer_examples, spikes=counts, correct=correct,
                              sop=sop / n, status="SCORED")
 
+    @torch.no_grad()
+    def potentials(self, clips=1000):
+        """Membrane potentials of the trained network on training clips, without their labels.
+
+        Returns a function: for a share, the potential that this share of all neurons and time steps exceeds, per layer.
+        """
+        chosen = torch.from_numpy(np.random.default_rng(0).permutation(len(self.fit[0]))[:clips])
+        theta, beta = (torch.as_tensor(v, device=self.device, dtype=torch.float32) for v in (self.theta, self.beta))
+        seen, layers = [], [[] for _ in self.theta]
+        HardSpike.watch = lambda v: seen.append(v.flatten()[::max(1, v.numel() // 20_000)].cpu())
+        try:
+            for part in chosen.split(self.batch):
+                current = self.model.project(self.inputs(self.fit[0][part]))
+                for i, _ in enumerate(self.model.layers(current, theta, beta)):
+                    layers[i] += seen
+                    seen.clear()
+        finally:
+            HardSpike.watch = None
+        levels = [torch.cat(values).sort().values.numpy() for values in layers]
+        return lambda share: np.array([v[int((1 - share) * (len(v) - 1))] for v in levels], dtype=float)
+
 
 def digest_tensors(tensors):
     digest = hashlib.sha256()
@@ -250,8 +272,8 @@ def make_benchmark(name, model, splits):
     return Benchmark(name, model, np.ones(len(beta)), beta, *splits, *BATCHES[name])
 
 
-def load_splits(name, data_dir):
-    """Fixed (fit, val, test) tensors. Test labels never reach training or a search."""
+def load_splits(name, data_dir, steps=STEPS):
+    """Fixed (fit, val, test) tensors. Test labels never reach training or a search. `steps`: time bins of DVS128."""
     folder = Path(data_dir)
     if name == "fmnist":
         x, y, xt, yt = _fashion(folder)
@@ -262,7 +284,8 @@ def load_splits(name, data_dir):
             val.extend(indices[:100])
             fit.extend(indices[600:])
     elif name in ("shd", "dvs128"):
-        with np.load(folder / f"{name}.npz", allow_pickle=False) as data:
+        file = f"{name}.npz" if steps == STEPS else f"{name}_{steps}.npz"
+        with np.load(folder / file, allow_pickle=False) as data:
             x, y, part = np.log1p(data["counts"].astype(np.float32)), data["y"], data["part"]
         fit, val, test = (np.flatnonzero(part == p) for p in ("fit", "val", "test"))
         xt, yt = x[test], y[test]
@@ -274,7 +297,7 @@ def load_splits(name, data_dir):
         if not np.array_equal(np.sort(np.r_[fit, val]), np.arange(len(y))):
             raise ValueError("Expected disjoint, exhaustive fit/validation indices")
     expected = {"fmnist": (54000, 1000, 10000, (1, 28, 28)), "nmnist": (54001, 5999, 10000, (STEPS, 578)),
-                "shd": (6150, 2006, 1840, (16, 140)), "dvs128": (960, 216, 288, (STEPS, 8192))}[name]
+                "shd": (6150, 2006, 1840, (16, 140)), "dvs128": (960, 216, 288, (steps, 8192))}[name]
     if (len(fit), len(val), len(yt), x.shape[1:]) != expected or xt.shape != (len(yt), *expected[-1]):
         raise ValueError(f"Unexpected {name} split sizes or frame dimensions")
 

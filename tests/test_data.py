@@ -38,13 +38,18 @@ class TestBuildData(unittest.TestCase):
             (raw / "trials_to_train.txt").write_text("user02_led.aedat\nuser04_led.aedat\n")
             (raw / "trials_to_test.txt").write_text("user24_led.aedat\n\n")
             prepare_dvs128(Path(folder), Path(folder) / "out")
+            prepare_dvs128(Path(folder), Path(folder) / "out", 16)
             with np.load(Path(folder) / "out/dvs128.npz") as data:
                 counts, labels, parts = data["counts"], data["y"], data["part"]
+            with np.load(Path(folder) / "out/dvs128_16.npz") as data:
+                finer = data["counts"]
         self.assertEqual(parts.tolist(), ["fit", "val", "test"])
         self.assertEqual(labels.tolist(), [2, 2, 2])
         clip = counts[0].reshape(10, 64, 64, 2)
         # Events before the start or at the stop time do not belong to the gesture.
         self.assertEqual((clip.sum(), clip[0, 2, 1, 1], clip[9, 63, 63, 0]), (3, 2, 1))
+        clip = finer[0].reshape(16, 64, 64, 2)
+        self.assertEqual((clip.sum(), clip[0, 2, 1, 1], clip[1, 2, 1, 1], clip[15, 63, 63, 0]), (3, 1, 1, 1))
 
     def test_nmnist_reads_the_same_from_the_archive_and_from_an_unpacked_folder(self):
         with tempfile.TemporaryDirectory() as folder:

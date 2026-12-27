@@ -12,36 +12,56 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from run_benchmark import ARMS
-from study_report import FAMILIES, LABELS, collect, compare, draw_figures, fitness, print_report
+from study_plan import DETERMINISTIC, LABELS, RIVALS, parts
+from study_report import FASHION_INPUT, collect, compare, draw_figures, fitness, print_report
 
 
-def study(seeds=10, methods=tuple(ARMS)):
+def study(seeds=10, methods=tuple(ARMS), dataset="dvs128", **config):
     """AFDC reaches 20 % after 100 tries, everything else after 300; "bo" stops at 10 %."""
-    manifest = dict(dataset="dvs128", methods=list(methods), config=dict(n_agents=20, n_generations=30))
-    key = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    config = dict(n_agents=20, n_generations=30, delta=0.01, sop_budget_ratio=0.8, r_min=0.02, r_max=0.35, **config)
     rows = []
     for seed in range(seeds):
         for method in methods:
+            if seed and method in DETERMINISTIC:
+                continue
             curve = np.zeros(620)
             curve[100 if method == "afdc" else 300:] = 10 if method == "bo" else 20 + 0.01 * seed
-            rows.append(dict(method=method, seed=seed, n_evals=620, curve_saving=curve.tolist(), elapsed_seconds=1.0,
-                             acc_floor_held=True, feasible=True, test_acc=0.79 if method == "afdc" else 0.78,
-                             test_sop_per_sample=80.0, theta=[1.1], beta=[0.7]))
-    network = dict(train_seed=1200, val_acc=0.81, test_acc=0.80, test_sop_per_sample=100.0, theta=[1.0], beta=[0.8])
-    return dict(protocol_id=key, manifest=manifest, planned_seeds=10, network=network, rows=rows)
+            rows.append(dict(method=method, seed=seed, n_evals=31 if method in DETERMINISTIC else 620, elapsed_seconds=1.0,
+                             curve_saving=curve.tolist(), acc_floor_held=True, feasible=True,
+                             test_acc=0.79 if method == "afdc" else 0.78, test_sop_per_sample=80.0,
+                             val_layer_rates=[0.1 if seed else 0.5], theta=[1.1], beta=[0.7]))
+    network = dict(train_seed=1200, val_acc=0.81, test_acc=0.80, test_sop_per_sample=100.0, test_total_sop_per_sample=150.0,
+                   theta=[1.0], beta=[0.8])
+    manifest = dict(dataset=dataset, methods=list(methods), config=config)
+    return signed(dict(manifest=manifest, planned_seeds=10, network=network, rows=rows))
+
+
+def signed(state, **config):
+    state["manifest"]["config"].update(config)
+    key = hashlib.sha256(json.dumps(state["manifest"], sort_keys=True).encode()).hexdigest()
+    return dict(state, protocol_id=key)
+
+
+def printed(name, states):
+    output = io.StringIO()
+    with redirect_stdout(output):
+        print_report(name, states)
+    return output.getvalue()
 
 
 class TestStudyReport(unittest.TestCase):
-    def test_methods_in_the_runner_and_the_report_are_the_same(self):
-        listed = {"afdc", *(m for methods in FAMILIES.values() for m in methods)}
-        self.assertEqual(listed, set(ARMS))
-        self.assertEqual(listed, set(LABELS))
+    def test_methods_in_the_runner_and_the_plan_are_the_same(self):
+        self.assertEqual(set(ARMS), set(parts("dvs128")[0].methods))
+        self.assertEqual(set(ARMS), set(LABELS))
+        for part in parts("dvs128"):
+            self.assertLessEqual(set(part.methods), set(ARMS))
 
     def test_tries_to_goal_and_direction_of_every_test(self):
-        seeds, results = collect("dvs128", study())
-        self.assertEqual(seeds, list(range(10)))
+        results = collect("dvs128", study())
         self.assertEqual((results["afdc"]["tries"][0], results["pso"]["tries"][0], results["bo"]["tries"][0]), (101, 301, 1240))
         self.assertAlmostEqual(results["afdc"]["saved"][0], 20)
+        self.assertAlmostEqual(results["afdc"]["total"][0], 100 * 20 / 150)  # 50 SOPs of the input layer stay
+        self.assertEqual(len(results["one_factor"]["final"]), 10)  # one search stands for every seed
         tests = compare(results)
         self.assertEqual(tests["pso", "tries"]["wtl"], (10, 0, 0))   # fewer tries is a win
         self.assertEqual(tests["pso", "lost"]["wtl"], (10, 0, 0))    # less accuracy lost is a win
@@ -49,8 +69,12 @@ class TestStudyReport(unittest.TestCase):
         self.assertEqual((tests["pso", "saved"]["p"], tests["pso", "saved"]["effect"]), (1.0, 0.0))
         self.assertAlmostEqual(tests["pso", "tries"]["effect"], 1.0)
 
+    def test_the_multiplications_of_the_fashion_input_layer_are_counted(self):
+        results = collect("fmnist", study(dataset="fmnist"))
+        self.assertAlmostEqual(results["afdc"]["total"][0], 100 * 20 / (100 + FASHION_INPUT))
+
     def test_fitness_is_the_energy_left_and_the_gap_is_to_the_best_known_answer(self):
-        left, gap = fitness(collect("dvs128", study())[1])
+        left, gap = fitness(collect("dvs128", study()))
         self.assertAlmostEqual(left["afdc"][0], 80)
         self.assertAlmostEqual(left["bo"][0], 90)
         self.assertAlmostEqual(gap["afdc"].min(), 0)  # the best answer of all runs, found with seed 9
@@ -63,31 +87,38 @@ class TestStudyReport(unittest.TestCase):
                              {"saving_by_tries", "final_saving_boxplot", "accuracy_by_saving", "learned_settings"})
 
     def test_standard_methods_alone_get_tables_and_figures_but_no_tests(self):
-        state, output = study(methods=FAMILIES["Standard methods"]), io.StringIO()
-        with tempfile.TemporaryDirectory() as folder, redirect_stdout(output):
-            print_report("dvs128", state)
+        state = study(methods=RIVALS)
+        with tempfile.TemporaryDirectory() as folder:
             draw_figures({"dvs128": state}, Path(folder))
             self.assertEqual(len(list(Path(folder).glob("*.svg"))), 3)  # no figure of AFDC's settings
-        self.assertIn("| PSO | 20.0 ± 0.0 |", output.getvalue())
-        self.assertIn("AFDC has not run here", output.getvalue())
+        output = printed("dvs128", {"": state})
+        self.assertIn("| PSO | 20.0 ± 0.0 |", output)
+        self.assertNotIn("wins/ties/losses", output)
 
-    def test_an_unfinished_seed_is_left_out_and_stops_the_tests(self):
+    def test_an_unfinished_method_is_named_but_not_compared(self):
         state = study()
-        state["rows"].pop()
-        self.assertEqual(collect("dvs128", state)[0], list(range(9)))
-        output = io.StringIO()
-        with redirect_stdout(output):
-            print_report("dvs128", state)
-        self.assertIn("9 of 10 runs per method complete", output.getvalue())
-        self.assertIn("No significance tests", output.getvalue())
-        extended = dict(study(), planned_seeds=12)  # seeds were added later: no tests until all of them are there
-        with redirect_stdout(output):
-            print_report("dvs128", extended)
-        self.assertIn("10 of 12 runs per method complete", output.getvalue())
-        self.assertNotIn("wins/ties/losses", output.getvalue())
+        state["rows"] = [r for r in state["rows"] if (r["method"], r["seed"]) != ("nsga2", 9)]
+        self.assertEqual(set(ARMS) - set(collect("dvs128", state)), {"nsga2"})
+        output = printed("dvs128", {"": state})
+        self.assertIn("Not finished yet, so not shown: NSGA-II.", output)
+        self.assertNotIn("| NSGA-II |", output)
+        self.assertEqual(collect("dvs128", dict(study(), planned_seeds=12)), {})  # seeds were added: wait for PSO's goal
         state["rows"].append(dict(state["rows"][0]))
         with self.assertRaisesRegex(ValueError, "duplicate"):
             collect("dvs128", state)
+
+    def test_networks_and_other_limits_get_their_own_tables(self):
+        four = ("afdc", "standard_de", "pso", "bo")
+        states = {"": study(seeds=10), "net2": study(methods=("afdc", *RIVALS)),
+                  "floor0.5": signed(study(methods=four), delta=0.005),
+                  "budget0.9": signed(study(methods=four[1:]), sop_budget_ratio=0.9),
+                  "noband": signed(study(methods=four[:1]), r_min=0.0, r_max=1.0)}
+        output = printed("dvs128", states)
+        self.assertIn("| AFDC | 20.0 / 1.00 / 101 | 20.0 / 1.00 / 101 |", output)
+        self.assertIn("| Accuracy limit 0.5 points | AFDC | 20.0 ± 0.0 | 1.00 ± 0.00 | 10/10 |", output)
+        self.assertIn("| Energy budget 0.9 | AFDC |", output)  # taken from the main comparison
+        self.assertIn("| Energy budget 0.9 | BO | 20.0 ± 0.0 | 2.00 ± 0.00 | 10/10 | 10.0 ± 0.0 | 1240 | 10/10 |", output)
+        self.assertIn("1 of 10 returned answers have a layer outside", output)
 
 
 if __name__ == "__main__":
