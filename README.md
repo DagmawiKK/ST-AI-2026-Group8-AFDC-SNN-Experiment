@@ -1,70 +1,92 @@
-# AFDC: Adaptive Feasibility-Driven Calibration of Spiking Neural Network Thresholds and Leak
+# Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Adaptive Feasibility-Driven Calibration (AFDC) is a derivative-free, post-training calibration engine that jointly tunes each spiking layer's firing threshold ($\vartheta_\ell$) and membrane retention factor ($\beta_\ell$) while keeping all trained synaptic weights frozen. AFDC minimizes internal synaptic operations (SOPs) under three explicit constraints: a fixed one-percentage-point validation accuracy drop floor, an exponentially decaying tolerance on SOP budget excess, and a pre-scoring layer-wise firing-rate homeostasis screen in $[0.02, 0.35]$.
+Code, trained networks and results of the paper: [`docs/AFDC_Full_Paper_IEEEAccess.pdf`](docs/AFDC_Full_Paper_IEEEAccess.pdf)
 
-- **Full Paper (Springer Nature):** [`docs/AFDC_Full_Paper_SpringerNature.pdf`](docs/AFDC_Full_Paper_SpringerNature.pdf)
-- **Editable Overleaf Bundle:** [`docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip`](docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip)
+Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
-## Summary of Main Results
+## Method
 
-All stochastic methods share one frozen checkpoint, fixed stratified splits, and an identical 620-slot forward-simulation budget per seed (30 seeds on N-MNIST; 15 seeds on Fashion-MNIST and DVS128 Gesture). **Both** counts the same seeds meeting all three validation constraints and the separate one-percentage-point held-out test accuracy floor.
+AFDC is a differential evolution with *foresight*. With $b$ the incumbent, every agent $z$ forms one child with **every** ordered pair $(r_1, r_2)$ of other agents, 342 in all,
 
-| Dataset | Seeds | Checkpoint Test Acc. (%) | AFDC Test Acc. (%) | Internal Test SOP Saving (%) | Val Feasible | Test Floor | Both |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| N-MNIST | 30 | 95.03 | 94.35 ± 0.15 | 27.57 ± 1.54 | 28/30 | 28/30 | 28/30 |
-| Fashion-MNIST | 15 | 88.31 | 85.92 ± 0.33 | 25.29 ± 1.81 | 8/15 | 0/15 | 0/15 |
-| DVS128 Gesture | 15 | 77.65 | 76.34 ± 1.86 | 17.80 ± 2.65 | 4/15 | 6/15 | 1/15 |
+$$m = z + F_t\,(b - z) + F_t\,(r_1 - r_2),$$
 
-- **Joint $(\vartheta, \beta)$ vs. threshold-only search:** Allowing membrane retention to vary reduced mean validation SOPs relative to threshold-only calibration by **3.35%** on N-MNIST (28/30 wins, Holm $p < 0.0001$) and **5.73%** on DVS128 Gesture (14/15 wins, Holm $p = 0.0033$); on static Fashion-MNIST the 1.01% difference was not statistically significant ($p = 0.4441$).
-- **Baseline comparison:** Under the shared 620-slot budget, AFDC did not show a statistically significant validation SOP advantage over standard DE or PSO on any dataset, and constrained BO achieved lower validation SOPs on N-MNIST (while returning zero feasible solutions on DVS128 Gesture).
-- **Scope of savings:** Energy proxies assume $0.9\text{ pJ/SOP}$ at 45 nm CMOS and are analytical counts, not measured hardware energy or latency. Including N-MNIST's fixed input projection (53,834.86 SOPs/example) reduces the 27.57% internal saving to 2.43% of total counted SOPs.
+followed by layer-paired crossover and bound repair. Before anything is run, the result of every child is forecast from the evaluations made so far:
 
-## Repository Layout
+- **correct answers**, from two forecasts: one from the class votes of every validation example, one from the number of correct answers at the 40 nearest settings. Both are corrected by their mean error over the last 20 comparisons and weighted by how exact they were;
+- **SOPs and firing rates** of every layer, as linear functions on a log scale.
 
-- `src/afdc_optimizer.py` — From-scratch NumPy AFDC engine, Deb feasibility rules, and derivative-free baselines (Standard DE, PSO, Constrained BO, and ablations)
-- `src/snn_eval.py` — Frozen forward SNN models, exact pre-scoring batch-wise firing-rate screen, and SOP counters
-- `src/run_benchmark.py` — Resumable benchmark runner with dataset/checkpoint/code protocol hashing and surrogate-gradient threshold comparator
-- `src/benchmark_report.py` — Paired Wilcoxon signed-rank tests, Holm–Bonferroni corrections, and summary tables
-- `src/plot_results.py` — Publication vector figure generator (`figures/pareto_fronts.pdf`, `figures/ablation_comparison.pdf`, `figures/convergence.pdf`)
-- `src/statsutil.py` — Exact Wilcoxon signed-rank and Holm step-down statistical utilities
-- `tests/` — Unit tests for the optimizer, firing-rate screen, statistical reporter, and resumable runner
-- `notebooks/` — Kaggle/GPU benchmark notebooks (`benchmark_dvs128.ipynb`, `benchmark_fmnist_and_nmnist.ipynb`)
+Only the child with the largest *forecast saving × probability to hold the accuracy floor* is run on the network. A wrong forecast can waste an evaluation, but the returned setting always keeps the accuracy floor and the firing band on the validation split, because only measured values decide that. The method is one file, [`src/foresight.py`](src/foresight.py).
 
-## Quick Verification & Analysis
+## Results
 
-Run from the repository root (Python 3.12; install a CUDA-compatible PyTorch/torchvision build on GPU machines):
+1,675 searches with at most 620 evaluations each, on ten trained networks and one RTX 3090. The table gives the median number of evaluations until a search first comes within one point of PSO's final saving, and what the setting returned by AFDC does on test data. Bold: fewest evaluations.
+
+| Dataset | Network | AFDC | DE | PSO | BO | CMA-ES | SOPs saved by AFDC (%) | Accuracy lost by AFDC (points) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| N-MNIST | 1 | **96** | >620 | 286 | 296 | 232 | 12.0 | 0.40 |
+| N-MNIST | 2 | **72** | 378 | 291 | 222 | 254 | 26.4 | 0.86 |
+| N-MNIST | 3 | **165** | >620 | 344 | 282 | 209 | 23.5 | 0.59 |
+| SHD | 1 | **59** | >620 | 336 | 529 | 451 | 21.0 | 8.23 |
+| SHD | 2 | **50** | 534 | 286 | 362 | 393 | 14.1 | 1.51 |
+| SHD | 3 | **40** | 470 | 326 | 230 | 334 | 16.3 | -0.07 |
+| DVS128 Gesture | 1 | **78** | 539 | 505 | 179 | 364 | 47.1 | 6.09 |
+| Fashion-MNIST | 1 | **151** | >620 | 376 | 612 | 267 | 28.2 | 2.74 |
+| Fashion-MNIST | 2 | **114** | >620 | 337 | >620 | 360 | 28.3 | 3.77 |
+| Fashion-MNIST | 3 | **144** | >620 | 402 | >620 | 456 | 25.3 | 2.97 |
+
+- AFDC has the lowest median on all ten networks, significantly lower than all four rivals on seven of them.
+- The accuracy floor of one point holds on validation data. On test data the mean loss is above one point on six of the ten networks for AFDC and on five for each of the four rivals; AFDC loses 0.6 to 0.8 points more than they do on average. A calibrated network should be checked on separate data before use.
+- Savings are internal SOPs. With the input layer counted, AFDC saves 1 to 3% on N-MNIST, 8 to 12% on SHD, 42% on DVS128 Gesture and 19 to 23% on Fashion-MNIST.
+
+All methods, ablations and tests are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
+
+![Saving against the number of evaluations](figures/study/saving_by_tries.png)
+
+## Repository
+
+| Path | Content |
+|---|---|
+| `src/foresight.py` | AFDC, and the same foresight inside PSO and Gaussian mutation |
+| `src/afdc_optimizer.py` | Shared search code, DE, PSO, Bayesian optimization, and AFDC without foresight |
+| `src/feasibility_step.py` | Least-squares fit used by the forecasts |
+| `src/rivals.py` | CMA-ES, NSGA-II, one factor for all thresholds, threshold balancing |
+| `src/snn_eval.py`, `src/torch_conv.py`, `src/lif.py` | Network models, firing-rate screen, spike and SOP counters |
+| `src/data.py` | Fixed fit, validation and test splits from the official files |
+| `src/train_networks.py` | Training of the frozen networks |
+| `src/study_plan.py` | Datasets, methods, networks, limits and numbers of searches |
+| `src/run_benchmark.py` | Runs the searches side by side and records settings, data, network and code of each |
+| `src/study_report.py`, `src/statsutil.py` | Tables, paired tests and figures |
+| `results/study/*_results.json` | Every search: settings found, accuracy, SOPs, saving after every evaluation |
+| `results/study/networks/` | The trained networks; the number is the training seed |
+| `tests/` | Unit tests |
+
+The results files are named `<dataset>_<part>_results.json`: no part for the main comparison on network 1, `net2` and `net3` for the other networks, `floor0.5` and `floor2` for other accuracy floors, `budget0.6` and `budget0.9` for other SOP budgets, `noband` for AFDC without the firing-rate band. The logs of the single evaluations (96 MB) are available upon request; every search holds the checksum of its log.
+
+## Reproduce
+
+The tables and figures from the saved results, and the unit tests (Python 3.10 or newer):
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-python3 -m unittest discover -s tests -v
-python3 src/benchmark_report.py --results-dir results/benchmark
-python3 src/plot_results.py --results-dir results/benchmark --fig-dir figures
+python3 src/study_report.py
+python3 -m unittest discover -s tests
 ```
 
-## Re-Running the Full Benchmark Suite
-
-### 1. Prepare Datasets & Checkpoints
-
-- **N-MNIST:** 54,001 fit / 5,999 validation / 10,000 test (`10 x 30 ms`, `17 x 17 x 2` binary occupancy).
-- **Fashion-MNIST:** 54,000 fit / 1,000 validation (100 per class) / 10,000 test. Place weights at `models/fashion_snn.pt` (or pass `--train-fashion` once during verification to train and save the frozen 8-epoch checkpoint).
-- **DVS128 Gesture:** 967 fit / 110 validation / 264 test (`10 x 600 ms`, `64 x 64 x 2` binary occupancy), using `models/conv_dvs.pt`.
-
-For preprocessed event datasets, supply all six arrays (`train_frames.npy`, `train_labels.npy`, `train_idx.npy`, `val_idx.npy`, `test_frames.npy`, `test_labels.npy`) prefixed by `nmnist_` or `dvs_`.
-
-### 2. Verify and Run
+The whole study from the official data. Move `results/study/` to another place first, because finished searches are only continued together with their logs:
 
 ```bash
-python3 src/run_benchmark.py nmnist --verify
-python3 src/run_benchmark.py fmnist --verify   # add --train-fashion on first setup if checkpoint is missing
-python3 src/run_benchmark.py dvs128 --verify
-
-python3 src/run_benchmark.py nmnist
-python3 src/run_benchmark.py fmnist
-python3 src/run_benchmark.py dvs128
+bash run_server.sh pilot                    # a short test of everything
+nohup bash run_server.sh > run.log 2>&1 &   # download, build, train, search, report
+bash run_server.sh dvs128                   # one dataset only
 ```
 
-Verification checks cached vs. uncached validation counts (expect 5,691/5,999 on N-MNIST, 888/1,000 on Fashion-MNIST, and 98/110 on DVS128 Gesture). Runs are checkpointed after each method/seed pair and guarded by a protocol hash (`5fbb807129cb` on N-MNIST, `b49e4e269e0b` on Fashion-MNIST, `d40fd8787dd0` on DVS128 Gesture).
+It needs `curl`, about 25 GB of disk space and, for DVS128 Gesture and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time; the same command continues where it stopped. Other options are explained at the top of the script.
 
-For Kaggle GPU execution, attach the unpacked repository and six-file event datasets and run [`notebooks/benchmark_fmnist_and_nmnist.ipynb`](notebooks/benchmark_fmnist_and_nmnist.ipynb) or [`notebooks/benchmark_dvs128.ipynb`](notebooks/benchmark_dvs128.ipynb).
+| Dataset | Official files | Fit / validation / test | Input |
+|---|---|---|---|
+| [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 frames of 30 ms, 17 x 17 x 2 |
+| [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels |
+| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture.tar.gz` | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2 |
+| Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
