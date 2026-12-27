@@ -21,7 +21,7 @@ LABELS = {
     "afdc": "AFDC", "standard_de": "DE", "pso": "PSO", "bo": "BO", "sg_threshold": "SG threshold",
     "theta_only": "Thresholds only", "no_pairing": "Threshold and leak not paired",
     "penalty": "Penalty instead of Deb's rules",
-    "no_foresight": "No foresight (first version)", "no_evolution": "No evolution (random children)",
+    "no_foresight": "No foresight", "no_evolution": "Gaussian mutation",
     "pso_foresight": "PSO + our foresight",
     "cma_es": "CMA-ES", "nsga2": "NSGA-II", "one_factor": "One factor for all thresholds",
     "threshold_balancing": "Threshold balancing",

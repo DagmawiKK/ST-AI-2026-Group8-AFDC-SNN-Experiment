@@ -52,7 +52,7 @@ def median(values, limit=620):
 
 def write(name, lines):
     for version in VERSIONS:
-        (HERE / version / "tables" / f"{name}.tex").write_text("% Written by make_tables.py. Do not edit by hand.\n" + "\n".join(lines) + "\n")
+        (HERE / version / "tables" / f"{name}.tex").write_text("\n".join(lines) + "\n")
 
 
 def block(title, columns):

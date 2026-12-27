@@ -15,8 +15,8 @@ Frozen network 1 (training seed 1200): 94.5 % correct on validation, 94.8 % on u
 | Thresholds only | 10.7 ± 0.2 | 1.2 ± 0.0 | 0.31 ± 0.12 | 0/30 | 10.6 ± 0.2 | 1240 | 16/30 |
 | Threshold and leak not paired | 11.9 ± 0.6 | 1.3 ± 0.1 | 0.41 ± 0.12 | 0/30 | 11.4 ± 0.5 | 92 | 2/30 |
 | Penalty instead of Deb's rules | 11.7 ± 0.5 | 1.3 ± 0.1 | 0.35 ± 0.12 | 0/30 | 11.3 ± 0.4 | 80 | 1/30 |
-| No foresight (first version) | 11.7 ± 0.6 | 1.3 ± 0.1 | 0.41 ± 0.10 | 0/30 | 10.5 ± 0.5 | 274 | 2/30 |
-| No evolution (random children) | 12.1 ± 0.3 | 1.3 ± 0.0 | 0.40 ± 0.10 | 0/30 | 11.4 ± 0.3 | 81 | 0/30 |
+| No foresight | 11.7 ± 0.6 | 1.3 ± 0.1 | 0.41 ± 0.10 | 0/30 | 10.5 ± 0.5 | 274 | 2/30 |
+| Gaussian mutation | 12.1 ± 0.3 | 1.3 ± 0.0 | 0.40 ± 0.10 | 0/30 | 11.4 ± 0.3 | 81 | 0/30 |
 | PSO + our foresight | 11.5 ± 0.4 | 1.2 ± 0.0 | 0.41 ± 0.14 | 0/30 | 11.0 ± 0.4 | 136 | 4/30 |
 | CMA-ES | 11.9 ± 0.6 | 1.3 ± 0.1 | 0.41 ± 0.10 | 0/30 | 10.3 ± 0.6 | 232 | 3/30 |
 | NSGA-II | 8.6 ± 1.1 | 0.9 ± 0.1 | 0.20 ± 0.18 | 0/30 | 7.0 ± 1.6 | 1240 | 30/30 |
@@ -36,8 +36,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 10.6 / 10.8 / 10.9 | 30/30 | 0/30 | 0.52 | 40 |
 | Threshold and leak not paired | 11.1 / 11.6 / 12.1 | 30/30 | 0/30 | 0.62 | 39 |
 | Penalty instead of Deb's rules | 11.1 / 11.6 / 11.8 | 30/30 | 0/30 | 0.59 | 51 |
-| No foresight (first version) | 9.3 / 10.2 / 11.9 | 30/30 | 0/30 | 0.64 | 15 |
-| No evolution (random children) | 11.1 / 11.6 / 12.3 | 30/30 | 0/30 | 0.57 | 48 |
+| No foresight | 9.3 / 10.2 / 11.9 | 30/30 | 0/30 | 0.64 | 15 |
+| Gaussian mutation | 11.1 / 11.6 / 12.3 | 30/30 | 0/30 | 0.57 | 48 |
 | PSO + our foresight | 10.8 / 11.2 / 11.7 | 30/30 | 0/30 | 0.69 | 34 |
 | CMA-ES | 8.7 / 10.2 / 12.1 | 30/30 | 0/30 | 0.65 | 21 |
 | NSGA-II | 5.5 / 7.1 / 8.7 | 30/30 | 0/30 | 0.59 | 21 |
@@ -54,8 +54,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 89.07 | 0.20 | 88.31 | 2.91 | +1.49 | 0.0000 |
 | Threshold and leak not paired | 87.89 | 0.57 | 87.16 | 1.54 | +0.14 | 0.6882 |
 | Penalty instead of Deb's rules | 88.15 | 0.48 | 86.95 | 1.84 | +0.44 | 0.0037 |
-| No foresight (first version) | 88.13 | 0.62 | 86.87 | 1.82 | +0.41 | 0.0790 |
-| No evolution (random children) | 87.71 | 0.26 | 87.29 | 1.34 | -0.06 | 0.6882 |
+| No foresight | 88.13 | 0.62 | 86.87 | 1.82 | +0.41 | 0.0790 |
+| Gaussian mutation | 87.71 | 0.26 | 87.29 | 1.34 | -0.06 | 0.6882 |
 | PSO + our foresight | 88.31 | 0.44 | 87.23 | 2.02 | +0.62 | 0.0003 |
 | CMA-ES | 87.95 | 0.63 | 86.55 | 1.61 | +0.21 | 0.1682 |
 | NSGA-II | 91.30 | 1.11 | 89.77 | 5.49 | +4.03 | 0.0000 |
@@ -78,8 +78,8 @@ AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-
 | Thresholds only | 26/0/4, p=0.000, r=0.86 | 30/0/0, p=0.000, r=1.00 | 30/0/0, p=0.000, r=1.00 | 9/0/21, p=0.040, r=0.56 |
 | Threshold and leak not paired | 14/0/16, p=0.918, r=0.02 | 16/0/14, p=0.688, r=0.20 | 16/0/14, p=0.667, r=0.20 | 17/2/11, p=0.750, r=0.25 |
 | Penalty instead of Deb's rules | 8/4/18, p=0.572, r=0.30 | 24/0/6, p=0.004, r=0.69 | 24/0/6, p=0.003, r=0.70 | 12/0/18, p=0.543, r=0.31 |
-| No foresight (first version) | 26/0/4, p=0.002, r=0.74 | 20/0/10, p=0.079, r=0.47 | 20/0/10, p=0.108, r=0.44 | 16/0/14, p=1.000, r=0.07 |
-| No evolution (random children) | 12/0/18, p=0.572, r=0.25 | 16/0/14, p=0.688, r=0.10 | 15/0/15, p=0.667, r=0.10 | 18/1/11, p=1.000, r=0.08 |
+| No foresight | 26/0/4, p=0.002, r=0.74 | 20/0/10, p=0.079, r=0.47 | 20/0/10, p=0.108, r=0.44 | 16/0/14, p=1.000, r=0.07 |
+| Gaussian mutation | 12/0/18, p=0.572, r=0.25 | 16/0/14, p=0.688, r=0.10 | 15/0/15, p=0.667, r=0.10 | 18/1/11, p=1.000, r=0.08 |
 | *A standard method with our foresight* | | | | |
 | PSO + our foresight | 19/0/11, p=0.048, r=0.42 | 25/0/5, p=0.000, r=0.76 | 25/0/5, p=0.000, r=0.76 | 16/2/12, p=0.649, r=0.10 |
 | *Standard methods added later* | | | | |
@@ -211,8 +211,8 @@ Frozen network 1 (training seed 1200): 58.6 % correct on validation, 77.4 % on u
 | Thresholds only | 19.5 ± 0.1 | 11.3 ± 0.1 | 5.26 ± 1.06 | 15/15 | 18.6 ± 0.2 | 311 | 4/15 |
 | Threshold and leak not paired | 21.1 ± 0.4 | 12.3 ± 0.2 | 8.21 ± 1.45 | 15/15 | 20.0 ± 0.4 | 45 | 0/15 |
 | Penalty instead of Deb's rules | 21.0 ± 0.4 | 12.2 ± 0.2 | 8.53 ± 1.37 | 15/15 | 20.1 ± 0.4 | 41 | 0/15 |
-| No foresight (first version) | 20.0 ± 0.7 | 11.7 ± 0.4 | 6.06 ± 2.53 | 15/15 | 16.8 ± 1.2 | 349 | 2/15 |
-| No evolution (random children) | 20.6 ± 0.2 | 12.0 ± 0.1 | 8.10 ± 1.21 | 15/15 | 19.6 ± 0.2 | 45 | 0/15 |
+| No foresight | 20.0 ± 0.7 | 11.7 ± 0.4 | 6.06 ± 2.53 | 15/15 | 16.8 ± 1.2 | 349 | 2/15 |
+| Gaussian mutation | 20.6 ± 0.2 | 12.0 ± 0.1 | 8.10 ± 1.21 | 15/15 | 19.6 ± 0.2 | 45 | 0/15 |
 | PSO + our foresight | 21.0 ± 0.3 | 12.3 ± 0.2 | 7.92 ± 0.69 | 15/15 | 19.7 ± 0.3 | 79 | 0/15 |
 | CMA-ES | 20.0 ± 0.4 | 11.6 ± 0.2 | 7.25 ± 2.10 | 15/15 | 15.8 ± 1.4 | 451 | 0/15 |
 | NSGA-II | 13.1 ± 1.3 | 7.6 ± 0.7 | -0.78 ± 1.54 | 2/15 | 8.3 ± 1.4 | 1240 | 15/15 |
@@ -232,8 +232,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 18.9 / 19.1 / 19.3 | 15/15 | 0/15 | 7.93 | 62 |
 | Threshold and leak not paired | 20.1 / 20.7 / 21.0 | 15/15 | 15/15 | 11.63 | 61 |
 | Penalty instead of Deb's rules | 20.4 / 20.8 / 20.9 | 15/15 | 15/15 | 10.54 | 62 |
-| No foresight (first version) | 13.4 / 16.8 / 19.9 | 15/15 | 10/15 | 10.98 | 44 |
-| No evolution (random children) | 19.7 / 20.2 / 20.5 | 15/15 | 15/15 | 10.60 | 65 |
+| No foresight | 13.4 / 16.8 / 19.9 | 15/15 | 10/15 | 10.98 | 44 |
+| Gaussian mutation | 19.7 / 20.2 / 20.5 | 15/15 | 15/15 | 10.60 | 65 |
 | PSO + our foresight | 19.4 / 20.4 / 21.0 | 15/15 | 15/15 | 9.24 | 59 |
 | CMA-ES | 11.1 / 16.0 / 19.9 | 15/15 | 6/15 | 10.65 | 56 |
 | NSGA-II | 4.7 / 6.8 / 13.0 | 15/15 | 0/15 | 1.63 | 55 |
@@ -250,8 +250,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 80.68 | 0.11 | 80.48 | 2.90 | +2.05 | 0.0036 |
 | Threshold and leak not paired | 78.98 | 0.38 | 78.50 | 0.73 | -0.10 | 0.6405 |
 | Penalty instead of Deb's rules | 79.06 | 0.41 | 78.40 | 0.84 | +0.00 | 0.7120 |
-| No foresight (first version) | 80.11 | 0.69 | 79.14 | 2.18 | +1.34 | 0.0036 |
-| No evolution (random children) | 79.47 | 0.19 | 79.08 | 1.36 | +0.52 | 0.0086 |
+| No foresight | 80.11 | 0.69 | 79.14 | 2.18 | +1.34 | 0.0036 |
+| Gaussian mutation | 79.47 | 0.19 | 79.08 | 1.36 | +0.52 | 0.0086 |
 | PSO + our foresight | 79.04 | 0.33 | 78.51 | 0.82 | -0.02 | 0.9773 |
 | CMA-ES | 80.12 | 0.43 | 79.33 | 2.20 | +1.35 | 0.0029 |
 | NSGA-II | 87.03 | 1.32 | 84.51 | 11.00 | +10.08 | 0.0029 |
@@ -274,8 +274,8 @@ AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-
 | Thresholds only | 14/0/1, p=0.004, r=0.97 | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 1/0/14, p=0.004, r=0.98 |
 | Threshold and leak not paired | 5/0/10, p=0.757, r=0.27 | 4/0/11, p=0.641, r=0.30 | 5/0/10, p=0.757, r=0.27 | 6/0/9, p=1.000, r=0.23 |
 | Penalty instead of Deb's rules | 2/4/9, p=0.087, r=0.76 | 7/0/8, p=0.712, r=0.12 | 7/0/8, p=0.798, r=0.08 | 8/0/7, p=1.000, r=0.23 |
-| No foresight (first version) | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 2/0/13, p=0.046, r=0.75 |
-| No evolution (random children) | 7/0/8, p=0.842, r=0.07 | 13/0/2, p=0.009, r=0.88 | 13/0/2, p=0.006, r=0.92 | 8/0/7, p=1.000, r=0.07 |
+| No foresight | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 2/0/13, p=0.046, r=0.75 |
+| Gaussian mutation | 7/0/8, p=0.842, r=0.07 | 13/0/2, p=0.009, r=0.88 | 13/0/2, p=0.006, r=0.92 | 8/0/7, p=1.000, r=0.07 |
 | *A standard method with our foresight* | | | | |
 | PSO + our foresight | 11/1/3, p=0.038, r=0.64 | 7/0/8, p=0.977, r=0.02 | 7/0/8, p=0.977, r=0.02 | 7/0/8, p=0.293, r=0.32 |
 | *Standard methods added later* | | | | |
@@ -390,8 +390,8 @@ Frozen network 1 (training seed 1200): 75.9 % correct on validation, 79.5 % on u
 | Thresholds only | 26.6 ± 1.6 | 23.9 ± 1.4 | 2.62 ± 1.14 | 14/15 | 26.1 ± 1.3 | 1240 | 14/15 |
 | Threshold and leak not paired | 47.8 ± 1.6 | 42.9 ± 1.4 | 5.37 ± 1.71 | 15/15 | 48.4 ± 1.5 | 61 | 0/15 |
 | Penalty instead of Deb's rules | 47.5 ± 2.2 | 42.6 ± 2.0 | 5.39 ± 2.38 | 14/15 | 47.4 ± 2.4 | 82 | 0/15 |
-| No foresight (first version) | 35.4 ± 6.9 | 31.7 ± 6.2 | 3.19 ± 2.22 | 12/15 | 32.1 ± 6.6 | 1240 | 9/15 |
-| No evolution (random children) | 48.2 ± 0.8 | 43.2 ± 0.8 | 5.42 ± 1.82 | 15/15 | 49.1 ± 1.1 | 64 | 0/15 |
+| No foresight | 35.4 ± 6.9 | 31.7 ± 6.2 | 3.19 ± 2.22 | 12/15 | 32.1 ± 6.6 | 1240 | 9/15 |
+| Gaussian mutation | 48.2 ± 0.8 | 43.2 ± 0.8 | 5.42 ± 1.82 | 15/15 | 49.1 ± 1.1 | 64 | 0/15 |
 | PSO + our foresight | 44.8 ± 2.8 | 40.1 ± 2.5 | 4.31 ± 1.28 | 15/15 | 44.0 ± 2.3 | 108 | 1/15 |
 | CMA-ES | 38.4 ± 6.0 | 34.4 ± 5.4 | 3.91 ± 1.36 | 15/15 | 34.5 ± 5.9 | 364 | 5/15 |
 | NSGA-II | 23.1 ± 8.6 | 20.7 ± 7.7 | 1.41 ± 1.71 | 10/15 | 16.8 ± 10.0 | 1240 | 13/15 |
@@ -411,8 +411,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 25.2 / 26.6 / 27.9 | 15/15 | 15/15 | 4.86 | 251 |
 | Threshold and leak not paired | 46.5 / 51.0 / 53.1 | 15/15 | 15/15 | 9.38 | 252 |
 | Penalty instead of Deb's rules | 41.8 / 50.4 / 52.7 | 15/15 | 15/15 | 10.07 | 253 |
-| No foresight (first version) | 24.9 / 31.1 / 39.8 | 15/15 | 15/15 | 6.94 | 250 |
-| No evolution (random children) | 47.4 / 52.0 / 53.4 | 15/15 | 15/15 | 9.38 | 249 |
+| No foresight | 24.9 / 31.1 / 39.8 | 15/15 | 15/15 | 6.94 | 250 |
+| Gaussian mutation | 47.4 / 52.0 / 53.4 | 15/15 | 15/15 | 9.38 | 249 |
 | PSO + our foresight | 37.6 / 45.9 / 50.0 | 15/15 | 15/15 | 7.99 | 248 |
 | CMA-ES | 25.4 / 34.3 / 43.0 | 15/15 | 15/15 | 5.90 | 251 |
 | NSGA-II | 8.8 / 14.5 / 24.9 | 15/15 | 9/15 | 4.51 | 249 |
@@ -429,8 +429,8 @@ One factor for all thresholds and Threshold balancing make no random choice: one
 | Thresholds only | 72.13 | 1.64 | 69.26 | 60.76 | +51.33 | 0.0036 |
 | Threshold and leak not paired | 46.94 | 1.51 | 45.12 | 4.62 | -1.51 | 0.4441 |
 | Penalty instead of Deb's rules | 47.30 | 2.13 | 44.87 | 5.41 | -0.76 | 0.9321 |
-| No foresight (first version) | 60.23 | 8.15 | 49.49 | 34.23 | +26.36 | 0.0036 |
-| No evolution (random children) | 46.57 | 0.84 | 45.23 | 3.80 | -2.28 | 0.3969 |
+| No foresight | 60.23 | 8.15 | 49.49 | 34.23 | +26.36 | 0.0036 |
+| Gaussian mutation | 46.57 | 0.84 | 45.23 | 3.80 | -2.28 | 0.3969 |
 | PSO + our foresight | 49.96 | 2.84 | 46.87 | 11.35 | +4.82 | 0.0249 |
 | CMA-ES | 56.98 | 7.12 | 47.93 | 27.01 | +19.56 | 0.0029 |
 | NSGA-II | 75.07 | 9.99 | 49.81 | 67.31 | +57.50 | 0.0029 |
@@ -453,8 +453,8 @@ AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-
 | Thresholds only | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 15/0/0, p=0.004, r=1.00 | 0/1/14, p=0.005, r=1.00 |
 | Threshold and leak not paired | 5/0/10, p=0.166, r=0.52 | 4/0/11, p=0.444, r=0.37 | 4/0/11, p=0.546, r=0.38 | 5/2/8, p=0.982, r=0.29 |
 | Penalty instead of Deb's rules | 6/2/7, p=0.780, r=0.10 | 7/0/8, p=0.932, r=0.03 | 7/0/8, p=1.000, r=0.00 | 8/0/7, p=0.982, r=0.23 |
-| No foresight (first version) | 14/0/1, p=0.004, r=0.98 | 14/0/1, p=0.004, r=0.98 | 14/0/1, p=0.004, r=0.98 | 3/0/12, p=0.015, r=0.86 |
-| No evolution (random children) | 4/0/11, p=0.047, r=0.72 | 5/0/10, p=0.397, r=0.45 | 6/0/9, p=0.546, r=0.40 | 4/2/9, p=0.982, r=0.32 |
+| No foresight | 14/0/1, p=0.004, r=0.98 | 14/0/1, p=0.004, r=0.98 | 14/0/1, p=0.004, r=0.98 | 3/0/12, p=0.015, r=0.86 |
+| Gaussian mutation | 4/0/11, p=0.047, r=0.72 | 5/0/10, p=0.397, r=0.45 | 6/0/9, p=0.546, r=0.40 | 4/2/9, p=0.982, r=0.32 |
 | *A standard method with our foresight* | | | | |
 | PSO + our foresight | 11/0/4, p=0.057, r=0.57 | 12/0/3, p=0.025, r=0.67 | 13/0/2, p=0.018, r=0.70 | 3/0/12, p=0.013, r=0.73 |
 | *Standard methods added later* | | | | |
@@ -492,8 +492,8 @@ Frozen network 1 (training seed 2200): 90.4 % correct on validation, 89.1 % on u
 | Thresholds only | 28.2 ± 0.8 | 22.9 ± 0.7 | 2.59 ± 0.21 | 15/15 | 26.3 ± 0.7 | 98 | 2/15 |
 | Threshold and leak not paired | 27.6 ± 2.5 | 22.4 ± 2.0 | 2.75 ± 0.21 | 15/15 | 25.5 ± 2.1 | 153 | 4/15 |
 | Penalty instead of Deb's rules | 26.3 ± 1.6 | 21.4 ± 1.3 | 2.81 ± 0.18 | 15/15 | 24.5 ± 1.0 | 218 | 6/15 |
-| No foresight (first version) | 25.3 ± 1.9 | 20.6 ± 1.5 | 2.45 ± 0.29 | 15/15 | 21.9 ± 1.6 | 1240 | 8/15 |
-| No evolution (random children) | 30.5 ± 1.3 | 24.7 ± 1.0 | 2.80 ± 0.35 | 15/15 | 27.2 ± 1.0 | 124 | 0/15 |
+| No foresight | 25.3 ± 1.9 | 20.6 ± 1.5 | 2.45 ± 0.29 | 15/15 | 21.9 ± 1.6 | 1240 | 8/15 |
+| Gaussian mutation | 30.5 ± 1.3 | 24.7 ± 1.0 | 2.80 ± 0.35 | 15/15 | 27.2 ± 1.0 | 124 | 0/15 |
 | PSO + our foresight | 26.7 ± 1.8 | 21.7 ± 1.5 | 2.78 ± 0.24 | 15/15 | 24.9 ± 1.8 | 207 | 5/15 |
 | CMA-ES | 27.0 ± 1.9 | 22.0 ± 1.6 | 2.47 ± 0.31 | 15/15 | 21.9 ± 1.7 | 267 | 3/15 |
 | NSGA-II | 20.9 ± 2.6 | 17.0 ± 2.1 | 2.08 ± 0.42 | 15/15 | 14.0 ± 3.6 | 1240 | 14/15 |
@@ -514,8 +514,8 @@ Input layer: its multiplications are counted as SOPs of the same energy (45 nm e
 | Thresholds only | 25.9 / 26.8 / 28.2 | 15/15 | 15/15 | 3.00 | 91 |
 | Threshold and leak not paired | 24.5 / 25.9 / 27.6 | 15/15 | 13/15 | 3.05 | 90 |
 | Penalty instead of Deb's rules | 24.1 / 25.0 / 26.3 | 15/15 | 14/15 | 3.16 | 90 |
-| No foresight (first version) | 18.7 / 21.8 / 25.4 | 15/15 | 11/15 | 2.91 | 79 |
-| No evolution (random children) | 24.1 / 27.2 / 30.5 | 15/15 | 15/15 | 3.60 | 85 |
+| No foresight | 18.7 / 21.8 / 25.4 | 15/15 | 11/15 | 2.91 | 79 |
+| Gaussian mutation | 24.1 / 27.2 / 30.5 | 15/15 | 15/15 | 3.60 | 85 |
 | PSO + our foresight | 24.6 / 25.6 / 26.8 | 15/15 | 14/15 | 3.27 | 84 |
 | CMA-ES | 16.3 / 22.3 / 27.1 | 15/15 | 13/15 | 2.98 | 80 |
 | NSGA-II | 5.5 / 12.9 / 21.0 | 15/15 | 1/15 | 2.72 | 80 |
@@ -532,8 +532,8 @@ Input layer: its multiplications are counted as SOPs of the same energy (45 nm e
 | Thresholds only | 71.79 | 0.84 | 70.33 | 5.67 | +0.02 | 0.8424 |
 | Threshold and leak not paired | 72.40 | 2.52 | 68.37 | 6.58 | +0.87 | 0.6974 |
 | Penalty instead of Deb's rules | 73.67 | 1.57 | 70.12 | 8.45 | +2.64 | 0.0405 |
-| No foresight (first version) | 74.62 | 1.86 | 71.65 | 9.84 | +3.96 | 0.0067 |
-| No evolution (random children) | 69.53 | 1.25 | 67.94 | 2.35 | -3.13 | 0.0197 |
+| No foresight | 74.62 | 1.86 | 71.65 | 9.84 | +3.96 | 0.0067 |
+| Gaussian mutation | 69.53 | 1.25 | 67.94 | 2.35 | -3.13 | 0.0197 |
 | PSO + our foresight | 73.25 | 1.85 | 68.80 | 7.82 | +2.05 | 0.0938 |
 | CMA-ES | 72.95 | 1.96 | 69.66 | 7.37 | +1.63 | 0.1183 |
 | NSGA-II | 79.04 | 2.56 | 73.69 | 16.34 | +10.12 | 0.0029 |
@@ -556,8 +556,8 @@ AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-
 | Thresholds only | 3/2/10, p=0.427, r=0.47 | 8/0/7, p=0.842, r=0.07 | 9/0/6, p=0.755, r=0.10 | 6/0/9, p=0.805, r=0.38 |
 | Threshold and leak not paired | 6/3/6, p=0.906, r=0.05 | 9/0/6, p=0.697, r=0.28 | 9/0/6, p=0.697, r=0.28 | 7/0/8, p=1.000, r=0.00 |
 | Penalty instead of Deb's rules | 7/3/5, p=0.734, r=0.31 | 11/0/4, p=0.040, r=0.73 | 11/0/4, p=0.040, r=0.73 | 8/0/7, p=1.000, r=0.22 |
-| No foresight (first version) | 12/3/0, p=0.013, r=1.00 | 14/0/1, p=0.007, r=0.95 | 14/0/1, p=0.007, r=0.95 | 4/0/11, p=0.144, r=0.65 |
-| No evolution (random children) | 4/0/11, p=0.353, r=0.51 | 2/0/13, p=0.020, r=0.83 | 2/0/13, p=0.017, r=0.85 | 6/0/9, p=1.000, r=0.06 |
+| No foresight | 12/3/0, p=0.013, r=1.00 | 14/0/1, p=0.007, r=0.95 | 14/0/1, p=0.007, r=0.95 | 4/0/11, p=0.144, r=0.65 |
+| Gaussian mutation | 4/0/11, p=0.353, r=0.51 | 2/0/13, p=0.020, r=0.83 | 2/0/13, p=0.017, r=0.85 | 6/0/9, p=1.000, r=0.06 |
 | *A standard method with our foresight* | | | | |
 | PSO + our foresight | 10/2/3, p=0.093, r=0.54 | 10/0/5, p=0.094, r=0.50 | 10/0/5, p=0.083, r=0.52 | 9/0/6, p=0.755, r=0.10 |
 | *Standard methods added later* | | | | |

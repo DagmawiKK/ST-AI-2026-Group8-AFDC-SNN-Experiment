@@ -1,12 +1,11 @@
 \documentclass[conference]{IEEEtran}
-\IEEEoverridecommandlockouts % allows the note on the corresponding author
+\IEEEoverridecommandlockouts
 \usepackage[T1]{fontenc}
 \usepackage{cite}
-\usepackage{amsmath,amssymb,amsfonts,mathtools}
+\usepackage{amsmath,amssymb,amsfonts}
 \usepackage{graphicx}
-\usepackage{textcomp}
 \usepackage[font=small]{caption}
-\usepackage{array,booktabs,tabularx,multirow}
+\usepackage{array,booktabs,tabularx}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{pifont}
@@ -23,18 +22,16 @@
 \newcommand{\Dval}{D_{\mathrm{val}}}
 \newcommand{\Tsim}{T_{\mathrm{sim}}}
 \makeatletter
-\newcommand{\tablerows}[1]{\@@input tables/#1.tex } % rows written by make_tables.py
+\newcommand{\tablerows}[1]{\@@input tables/#1.tex }
 \makeatother
 \algrenewcommand\algorithmicrequire{\textbf{Input:}}
 \algrenewcommand\algorithmicensure{\textbf{Output:}}
 \emergencystretch=1.8em
-% allow large tables close to their text
 \setcounter{topnumber}{3}\setcounter{dbltopnumber}{3}\setcounter{totalnumber}{4}
 \renewcommand{\topfraction}{0.92}\renewcommand{\dbltopfraction}{0.92}\renewcommand{\textfraction}{0.06}
 \setlength{\textfloatsep}{9pt plus 2pt minus 2pt}\setlength{\dbltextfloatsep}{9pt plus 2pt minus 2pt}\setlength{\floatsep}{8pt plus 2pt minus 2pt}\setlength{\dblfloatsep}{8pt plus 2pt minus 2pt}
 \renewcommand{\floatpagefraction}{0.8}\renewcommand{\dblfloatpagefraction}{0.8}
 
-% second row of authors
 \makeatletter
 \newcommand{\linebreakand}{\end{@IEEEauthorhalign}\hfill\mbox{}\par\mbox{}\hfill\begin{@IEEEauthorhalign}}
 \makeatother

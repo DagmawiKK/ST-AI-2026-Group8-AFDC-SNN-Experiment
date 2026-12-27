@@ -1,22 +1,12 @@
 \documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
 
-%%%% Standard Springer Nature Packages
-\usepackage{graphicx}%
-\usepackage{multirow}%
-\usepackage{amsmath,amssymb,amsfonts,mathtools}%
-\usepackage{amsthm}%
-\usepackage{mathrsfs}%
-\usepackage[title]{appendix}%
-\usepackage{xcolor}%
-\usepackage{textcomp}%
-\usepackage{manyfoot}%
-\usepackage{booktabs}%
-\usepackage{algorithm}%
-\usepackage{algorithmicx}%
-\usepackage{algpseudocode}%
-\usepackage{listings}%
-
-%%%% Additional Packages Needed by Sections 2--5
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage[title]{appendix}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
 \usepackage{array}
 \usepackage{tabularx}
 \usepackage{pifont}
@@ -34,7 +24,7 @@
 \newcommand{\Dval}{D_{\mathrm{val}}}
 \newcommand{\Tsim}{T_{\mathrm{sim}}}
 \makeatletter
-\newcommand{\tablerows}[1]{\@@input tables/#1.tex } % rows written by make_tables.py
+\newcommand{\tablerows}[1]{\@@input tables/#1.tex }
 \makeatother
 
 \algrenewcommand\algorithmicrequire{\textbf{Input:}}
