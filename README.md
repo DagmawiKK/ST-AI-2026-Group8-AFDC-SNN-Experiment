@@ -43,6 +43,17 @@ Finished searches are never repeated. Methods, networks and limits that were add
 
 The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST, SHD and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats five searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long each part of the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
 
+Several machines can share the work, because every network has its own result files. For example, the server takes everything except networks 2 and 3 of DVS128, and [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb) runs those two on Kaggle:
+
+```bash
+bash run_server.sh nmnist shd fmnist
+NETWORKS=1 bash run_server.sh dvs128
+tar -xzf dvs128_networks.tar.gz -C results/study   # afterwards: the packed results from Kaggle
+python3 src/study_report.py                        # tables and figures of everything
+```
+
+A network stays on the GPU type it started on.
+
 To use a Python that already has PyTorch, put `PYTHON=python3` before `bash`. The study needs the same one from start to end.
 
 It needs Python 3.10 or newer, `curl`, about 25 GB of free disk space and, for DVS128 and Fashion-MNIST, an NVIDIA GPU. It can be stopped at any time with `pkill -f run_server.sh; pkill -f run_benchmark.py`: the same command resumes downloads and keeps the trained networks and finished searches. Results of different data, networks, settings, library versions or GPU types are never mixed, and every result records the code that made it.
@@ -57,7 +68,7 @@ python3 src/run_benchmark.py nmnist            # all planned searches; continues
 python3 src/study_report.py                    # tables, tests and figures
 ```
 
-On Kaggle, run [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb). Every split is built from the official recordings:
+Every split is built from the official recordings:
 
 | Dataset | Official files | Fit / validation / test | Input |
 |---|---|---|---|
@@ -108,7 +119,7 @@ All stochastic methods share one frozen checkpoint, fixed stratified splits, and
 - `src/benchmark_report.py`, `src/plot_results.py` — Tables and figures of the archived results
 - `src/statsutil.py` — Exact Wilcoxon signed-rank and Holm step-down statistical utilities
 - `tests/` — Unit tests for the optimizer, firing-rate screen, statistical reporter, and resumable runner
-- `notebooks/benchmark.ipynb` — Kaggle notebook of the benchmark
+- `notebooks/benchmark.ipynb` — Networks 2 and 3 of DVS128 on Kaggle, while the server does the rest
 
 ## Tests and Archived Tables
 

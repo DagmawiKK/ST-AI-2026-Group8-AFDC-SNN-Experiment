@@ -350,17 +350,19 @@ def main():
     parser.add_argument("--results-dir", type=Path, default=Path("results/study"))
     parser.add_argument("--fig-dir", type=Path, default=Path("figures/study"))
     args = parser.parse_args()
-    main_results = {}
+    found, main_results = False, {}
     for name in DATASETS:
         states = load_states(name, args.results_dir)
         if states:
+            found = True
             print_report(name, states)
         if "" in states and collect(name, states[""]):
             main_results[name] = states[""]
-    if not main_results:
-        raise SystemExit(f"No finished runs in {args.results_dir}")
-    draw_figures(main_results, args.fig_dir)
-    print(f"\nFigures: {args.fig_dir}/")
+    if not found:
+        raise SystemExit(f"No results in {args.results_dir}")
+    if main_results:  # a machine that only has networks 2 and 3 makes tables, but no figures
+        draw_figures(main_results, args.fig_dir)
+        print(f"\nFigures: {args.fig_dir}/")
 
 
 if __name__ == "__main__":

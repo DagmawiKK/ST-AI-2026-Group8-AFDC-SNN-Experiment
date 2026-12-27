@@ -4,11 +4,13 @@
 #
 #   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
+#   bash run_server.sh data               only download and build the data
 #   bash run_server.sh train              only train the networks and show their accuracy
 #   bash run_server.sh                    the study: whatever is missing on N-MNIST, SHD, Fashion-MNIST and DVS128
 #   bash run_server.sh dvs128             the study on this dataset only
 #   bash run_server.sh rivals             the study without AFDC and its variants; the full command adds them later
 #   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
+#   NETWORKS="2 3" bash run_server.sh dvs128    only these networks, so that several machines can share the work
 #   WORKERS=2 bash run_server.sh          searches at once; without it, what the processor and the GPU allow
 #   PYTHON=python3 bash run_server.sh     use an existing Python instead of making .venv
 #
@@ -19,16 +21,17 @@ cd "$(dirname "$0")"
 
 RUN=study
 METHODS=
-SEARCH=yes
+STOP_AFTER=
 case ${1:-} in
 pilot) RUN=pilot; shift ;;
-train) SEARCH=no; shift ;;
+data|train) STOP_AFTER=$1; shift ;;
 rivals) METHODS=--rivals; shift ;;
 esac
 DATASETS=("$@")
 [ $# -gt 0 ] || DATASETS=(nmnist shd fmnist dvs128)
 SEEDS=${SEEDS:-0}      # 0: as planned
 WORKERS=${WORKERS:-0}  # 0: automatic
+NETWORKS=${NETWORKS:-1 2 3}
 RAW=data/raw
 BUILT=data/processed
 OUTPUT=results/$RUN
@@ -143,7 +146,8 @@ build() {  # dataset, [time bins, only for DVS128]
 benchmark() {  # dataset, extra options
     local folder=$BUILT
     if [ "$1" = fmnist ]; then folder=data/fmnist; fi
-    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT --seeds "$SEEDS" --workers "$WORKERS"
+    "$PYTHON" -u src/run_benchmark.py "$@" --data-dir $folder --output $OUTPUT --seeds "$SEEDS" --workers "$WORKERS" \
+        --networks $NETWORKS
 }
 
 report() {
@@ -162,6 +166,7 @@ for name in "${DATASETS[@]}"; do
     build "$name"
     [ "$name" != dvs128 ] || build dvs128 16  # for networks 2 and 3
 done
+[ "$STOP_AFTER" != data ] || exit 0
 
 if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it stays unseen until the study
     for name in "${DATASETS[@]}"; do
@@ -182,7 +187,7 @@ if [ -f results/rivals/shd_results.json ] && [ ! -f $OUTPUT/shd_results.json ]; 
 fi
 
 for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train; done
-[ $SEARCH = yes ] || exit 0
+[ "$STOP_AFTER" != train ] || exit 0
 for name in "${DATASETS[@]}"; do say "Running the searches: $name"; benchmark "$name" $METHODS; done
 report
 say "Finished. Results: $OUTPUT/, figures: $FIGURES/"

@@ -452,9 +452,9 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
         check_pilot(source, folder, cfg, state, workers)
 
 
-def run_suite(name, data_dir, output, device, *, pilot=False, rivals=False, **options):
+def run_suite(name, data_dir, output, device, *, networks=NETWORKS, pilot=False, rivals=False, **options):
     for part in parts(name):
-        if (pilot and part.network > 2) or (rivals and not set(part.methods) & set(RIVALS)):
+        if part.network not in networks or (pilot and part.network > 2) or (rivals and not set(part.methods) & set(RIVALS)):
             continue  # network 3 is trained like network 2, so the pilot leaves it out
         run_part(part, name, data_dir, output, device, pilot=pilot, rivals=rivals, **options)
     print_report(name, load_states(name, Path(output)))
@@ -478,9 +478,9 @@ def check_pilot(source, folder, cfg, state, workers):
         print(f"{workers} searches at once get {workers * alone / together:.1f} times as much done as one at a time.")
 
 
-def train(name, data_dir, output, device):
+def train(name, data_dir, output, device, networks):
     """Train the networks that are missing and check them. No search and no test clips."""
-    for network in NETWORKS:
+    for network in networks:
         bench, seed = open_network(name, data_dir, Path(output) / "networks", network, device)
         start, _ = bench.evaluate(bench.theta, bench.beta)
         if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
@@ -498,6 +498,8 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("results/study"))
     parser.add_argument("--seeds", type=int, help=f"Searches per method; more can be added later. Planned (0): {SEEDS}, 10 in the smaller parts")
     parser.add_argument("--workers", type=int, help="Searches at once. 0: what the processor and the GPU allow")
+    parser.add_argument("--networks", type=int, nargs="+", choices=NETWORKS, default=NETWORKS,
+                        help="Only these networks, so that several machines can share a dataset")
     parser.add_argument("--train", action="store_true", help="Only train and check the networks; no search, no test clips")
     parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on other networks")
     parser.add_argument("--rivals", action="store_true", help="Only the standard methods; AFDC and its variants can follow later")
@@ -510,10 +512,10 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     data_dir = args.data_dir or Path("data/fmnist" if args.dataset == "fmnist" else "data/processed")
     if args.train:
-        train(args.dataset, data_dir, args.output, device)
+        train(args.dataset, data_dir, args.output, device, args.networks)
     else:
-        run_suite(args.dataset, data_dir, args.output, device, seeds=args.seeds, workers=args.workers, pilot=args.pilot,
-                  rivals=args.rivals)
+        run_suite(args.dataset, data_dir, args.output, device, networks=args.networks, seeds=args.seeds,
+                  workers=args.workers, pilot=args.pilot, rivals=args.rivals)
 
 
 if __name__ == "__main__":

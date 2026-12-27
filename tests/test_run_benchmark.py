@@ -17,7 +17,7 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from snn_eval import Benchmark, digest_tensors
-from run_benchmark import ARMS, Ledger, _check_saved_tries, _keep_floor, run_arm, run_part, searches_at_once
+from run_benchmark import ARMS, Ledger, _check_saved_tries, _keep_floor, run_arm, run_part, run_suite, searches_at_once
 from study_plan import DETERMINISTIC, RIVALS, Part
 from torch_conv import HardSpike, lif_sequence
 
@@ -157,6 +157,11 @@ class TestPhase2Run(unittest.TestCase):
             both, output = self.run_toy(tmp)
         self.assertIn(f"{len(RIVALS)} searches done, {len(ARMS) - len(RIVALS)} to do", output)
         self.assertEqual({r["method"] for r in both["rows"]}, set(ARMS))
+
+    def test_a_machine_can_take_some_networks_only(self):
+        with patch("run_benchmark.run_part") as run, patch("run_benchmark.print_report"), patch("run_benchmark.load_states"):
+            run_suite("dvs128", None, "unused", None, networks=(2, 3))
+        self.assertEqual([call.args[0].label for call in run.call_args_list], ["net2", "net3"])
 
     def test_a_network_below_the_target_gets_no_search(self):
         output, part = io.StringIO(), Part(("pso",), label="net2", network=2)

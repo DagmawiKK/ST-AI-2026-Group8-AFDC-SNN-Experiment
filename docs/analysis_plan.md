@@ -79,6 +79,7 @@ Written on 27 December 2026, after the results of N-MNIST, DVS128 and Fashion-MN
 - **Energy budgets.** The budget does not enter AFDC's search. Its searches of the main comparison, seeds 0 to 9, are therefore compared under every budget.
 - **Fashion-MNIST with the input layer.** The first layer multiplies real-valued pixels, 107,584 multiply-and-adds per image. They are counted at 4.6 pJ against 0.9 pJ per SOP (45 nm; Horowitz 2014). This is an estimate, like all energies here.
 - **Adding to finished results.** New searches join a finished file only if data split, network, settings, library versions and GPU are the same and one saved try of every finished method, measured again, gives exactly the saved numbers. Every row records the code that made it.
+- **Two machines.** Networks 2 and 3 of DVS128 may run on another GPU type (Kaggle, T4) than the rest (RTX 3090). All searches on one network use the same GPU type, and the results file names it.
 - **Order.** Standard methods run before AFDC and its variants. If AFDC changes later, only its own searches have to be repeated, and the changed version gets a new name.
 - **SHD.** Speakers 6, 7 and 8 form the validation set (2,006 clips); speakers 4 and 5, who appear only in the official test file, the test set (1,840 clips). SOP budget 0.80. SHD was used while AFDC was developed, so it is not an unseen dataset for AFDC. On practice networks every method lost several points on new speakers although the validation floor held, and the same is expected here.
 
