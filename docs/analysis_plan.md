@@ -99,7 +99,7 @@ Written on 27 December 2026, before the two networks below were trained. The fir
 A sixth recipe, with 400 epochs and wider first layers, finished after this choice was made: 91.7 %, two more of the 216 clips right, in 151 instead of 82 minutes of training. The choice was not changed.
 
 - **Networks.** Networks 2 and 3 of DVS128 are trained anew with the recipe in bold and the training seeds 1211 and 1212. They, and not the networks of the comparison, count among the three networks per dataset.
-- **The two networks with 400 epochs.** Added before any search on them: both networks of the comparison that passed 90 % (training seed 950) are searched as well, on Kaggle (T4), with the same methods and 10 searches each. They were seen before they were chosen, so they are reported separately, whatever the results are.
+- **The two networks with 400 epochs.** Added before any search on them: both networks of the comparison that passed 90 % (training seed 950) are searched as well, on Kaggle (T4), with the same methods and 10 searches each. They were seen before they were chosen, so they are reported separately, whatever the results are. Change after the results (27 December 2026): the paper lists the network with 90.7 % as network 2 of DVS128, says how it was chosen, and gives the sign test with and without it.
 - **No target.** Both are searched and reported whatever accuracy they reach. This replaces the target of 90 % for DVS128 only.
 - **Machine.** They run on the same server as the rest (RTX 3090).
 - Everything else stays as planned: AFDC and the standard methods except surrogate-gradient thresholds, 10 searches each.

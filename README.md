@@ -83,7 +83,7 @@ Every split is built from the official recordings:
 
 ## Results
 
-1,675 searches on ten trained networks, all on one RTX 3090. Tables with every method, ablation and test are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
+1,737 searches on eleven trained networks. Network 2 of DVS128 Gesture was searched on Kaggle (Tesla T4), all others on one RTX 3090. Tables with every method, ablation and test are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
 
 Median tries until a search first comes within one point of PSO's final saving (at most 620 tries), and what AFDC's final answer does on unseen clips:
 
@@ -96,14 +96,15 @@ Median tries until a search first comes within one point of PSO's final saving (
 | SHD | 2 | **50** | 534 | 286 | 362 | 393 | 14.1 | 1.51 |
 | SHD | 3 | **40** | 470 | 326 | 230 | 334 | 16.3 | -0.07 |
 | DVS128 Gesture | 1 | **78** | 539 | 505 | 179 | 364 | 47.1 | 6.09 |
+| DVS128 Gesture | 2 | **108** | over 620 | 383 | 232 | 377 | 37.3 | 8.06 |
 | Fashion-MNIST | 1 | **151** | over 620 | 376 | 612 | 267 | 28.2 | 2.74 |
 | Fashion-MNIST | 2 | **114** | over 620 | 337 | over 620 | 360 | 28.3 | 3.77 |
 | Fashion-MNIST | 3 | **144** | over 620 | 402 | over 620 | 456 | 25.3 | 2.97 |
 
-- AFDC has the lowest median on all ten networks, significantly lower than all four rivals on seven of them.
-- The accuracy floor of one point holds on validation. On unseen clips the mean loss is above one point on six of the ten networks for AFDC and on five for each of the four rivals; AFDC loses 0.6 to 0.8 points more than they do on average.
-- Energy is an estimate from internal synaptic operations, without the input layer. With it, AFDC saves 1 to 3 % on N-MNIST, 8 to 12 % on SHD, 42 % on DVS128 Gesture and 19 to 23 % on Fashion-MNIST.
-- Two more DVS128 networks are planned ([`docs/analysis_plan.md`](docs/analysis_plan.md)); their searches are not finished.
+- AFDC has the lowest median on all eleven networks, significantly lower than all four rivals on seven of them.
+- The accuracy floor of one point holds on validation. On unseen clips the mean loss is above one point on seven of the eleven networks for AFDC and on six for each of the four rivals; AFDC loses 0.8 to 1.1 points more than they do on average.
+- Energy is an estimate from internal synaptic operations, without the input layer. With it, AFDC saves 1 to 3 % on N-MNIST, 8 to 12 % on SHD, 35 and 42 % on DVS128 Gesture and 19 to 23 % on Fashion-MNIST.
+- Network 2 of DVS128 Gesture has training seed 950. Its results are in `results/study/dvs128_950_results.json`, because the name `dvs128_net2` belongs to the planned network with seed 1211, which has the same recipe ([`docs/analysis_plan.md`](docs/analysis_plan.md)).
 
 To run the study yourself, move `results/study/` to another place first: finished searches without their logs are not continued.
 

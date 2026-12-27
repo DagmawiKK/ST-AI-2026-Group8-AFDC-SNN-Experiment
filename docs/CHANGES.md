@@ -78,3 +78,13 @@ The version in the IEEE Access journal template had the same text and was delete
 ### Spelling (27 December 2026)
 
 American spelling throughout: neighboring, labeled (twice), favors.
+
+### Second DVS128 network (27 December 2026)
+
+DVS128 Gesture now has two networks, so the paper covers eleven networks and 1,737 searches. Network 2 (training seed 950, 90.7 % on validation, 93.8 % on test) was searched on Kaggle (Tesla T4) with 8 methods, 10 searches each; all 62 logs match the results file, and the code fingerprint is that of the study.
+
+- **Tables:** one new row each in the tables of networks, evaluations to target, saving after 100 evaluations and test results. All other rows are unchanged.
+- **Result:** AFDC 108 median evaluations (BO 232, CMA-ES 377, PSO 383, DE above 620), 37.3 % saved on test (BO 34.3, CMA-ES 31.8, PSO 30.9, DE 29.7), 8.06 points lost (5.49, 5.45, 5.10, 4.06). The lead in evaluations is significant against CMA-ES only, the lead in saving against all four.
+- **Text:** all counts and averages over networks in the abstract, Sections 1, 4 to 7 and the availability statement. Average saving 2.0 to 3.8 points above each rival (was 1.7 to 3.5), average loss 0.8 to 1.1 points higher (was 0.6 to 0.8).
+- **Disclosed in Section 4:** the training recipe was chosen by validation accuracy among six, before any search and without test clips; the analysis plan sets this network apart, so the sign test is also given without it.
+- **Limitations:** the loss on both DVS128 networks, and both test accuracies.

@@ -463,6 +463,51 @@ AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-
 | One factor for all thresholds | 15/0/0, p=0.003, r=1.00 | 15/0/0, p=0.003, r=1.00 | 15/0/0, p=0.003, r=1.00 | 0/0/15, p=0.003, r=1.00 |
 | Threshold balancing | 15/0/0, p=0.003, r=1.00 | 15/0/0, p=0.003, r=1.00 | 15/0/0, p=0.003, r=1.00 | 0/0/15, p=0.003, r=1.00 |
 
+## DVS128 Gesture: Network 2
+
+Frozen network 2 (training seed 950): 90.7 % correct on validation, 93.8 % on unseen clips. 10 searches per method, 620 tries each.
+
+| Method | Energy saved % | Energy saved with input layer % | Accuracy lost (points) | Runs losing over 1 point | Average saving during search % | Tries to goal (median) | Never reached |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| AFDC | 37.3 ± 2.8 | 34.6 ± 2.6 | 8.06 ± 2.15 | 10/10 | 33.0 ± 2.5 | 108 | 1/10 |
+| DE | 29.7 ± 2.9 | 27.6 ± 2.7 | 4.06 ± 1.49 | 10/10 | 22.8 ± 2.5 | 1240 | 6/10 |
+| PSO | 30.9 ± 3.0 | 28.7 ± 2.8 | 5.10 ± 1.09 | 10/10 | 26.4 ± 2.4 | 383 | 0/10 |
+| BO | 34.3 ± 2.6 | 31.8 ± 2.4 | 5.49 ± 2.05 | 10/10 | 29.5 ± 2.2 | 232 | 1/10 |
+| CMA-ES | 31.8 ± 2.9 | 29.5 ± 2.7 | 5.45 ± 2.03 | 10/10 | 26.7 ± 2.5 | 377 | 4/10 |
+| NSGA-II | 24.8 ± 3.4 | 23.0 ± 3.1 | 2.95 ± 1.65 | 8/10 | 17.5 ± 3.0 | 1240 | 9/10 |
+| One factor for all thresholds | 20.7 ± 0.0 | 19.2 ± 0.0 | 1.04 ± 0.00 | 10/10 | 20.6 ± 0.0 | 1240 | 10/10 |
+| Threshold balancing | 21.5 ± 0.0 | 19.9 ± 0.0 | 5.21 ± 0.00 | 10/10 | 21.0 ± 0.0 | 1240 | 10/10 |
+
+Mean ± sample SD on unseen clips. Goal: within one point of standard PSO's final validation saving with the same seed; a run that never gets there is charged 1240 tries.
+One factor for all thresholds and Threshold balancing make no random choice: one search stands for every seed.
+
+AFDC against each method: wins/ties/losses, Holm-corrected p, effect size (rank-biserial, 0 to 1). The tests cover the luck of the search on this one network. They say nothing about other networks.
+
+| Method | Tries to goal | Saving on validation | Saving on unseen clips | Accuracy lost on unseen clips |
+|---|---:|---:|---:|---:|
+| *Standard methods* | | | | |
+| DE | 9/0/1, p=0.057, r=0.85 | 9/0/1, p=0.024, r=0.96 | 9/0/1, p=0.024, r=0.96 | 1/0/9, p=0.024, r=0.96 |
+| PSO | 9/0/1, p=0.166, r=0.64 | 8/0/2, p=0.029, r=0.89 | 9/0/1, p=0.024, r=0.93 | 1/0/9, p=0.038, r=0.85 |
+| BO | 8/0/2, p=0.262, r=0.42 | 8/0/2, p=0.041, r=0.75 | 8/0/2, p=0.032, r=0.78 | 2/1/7, p=0.058, r=0.73 |
+| *Standard methods added later* | | | | |
+| CMA-ES | 8/1/1, p=0.037, r=0.96 | 9/0/1, p=0.024, r=0.96 | 10/0/0, p=0.024, r=1.00 | 1/0/9, p=0.024, r=0.96 |
+| NSGA-II | 9/1/0, p=0.037, r=1.00 | 10/0/0, p=0.024, r=1.00 | 10/0/0, p=0.024, r=1.00 | 0/0/10, p=0.024, r=1.00 |
+| One factor for all thresholds | 9/1/0, p=0.037, r=1.00 | 10/0/0, p=0.024, r=1.00 | 10/0/0, p=0.024, r=1.00 | 0/0/10, p=0.024, r=1.00 |
+| Threshold balancing | 9/1/0, p=0.037, r=1.00 | 10/0/0, p=0.024, r=1.00 | 10/0/0, p=0.024, r=1.00 | 1/0/9, p=0.024, r=0.93 |
+
+## All networks: energy saved % / points of accuracy lost / median tries to goal
+
+| Method | Network 1 | Network 2 |
+|---|---:|---:|
+| AFDC | 47.1 / 6.09 / 78 | 37.3 / 8.06 / 108 |
+| DE | 34.7 / 4.10 / 539 | 29.7 / 4.06 / 1240 |
+| PSO | 36.1 / 3.52 / 505 | 30.9 / 5.10 / 383 |
+| BO | 45.9 / 4.63 / 179 | 34.3 / 5.49 / 232 |
+| CMA-ES | 38.4 / 3.91 / 364 | 31.8 / 5.45 / 377 |
+| NSGA-II | 23.1 / 1.41 / 1240 | 24.8 / 2.95 / 1240 |
+| One factor for all thresholds | 12.9 / 0.69 / 1240 | 20.7 / 1.04 / 1240 |
+| Threshold balancing | 0.0 / 0.00 / 1240 | 21.5 / 5.21 / 1240 |
+
 ## DVS128 Gesture: other limits (network 1, searches 0 to 9)
 
 | Limits | Method | Energy saved % | Accuracy lost (points) | Runs over the accuracy limit | Saving on validation % | Tries to goal (median) | Energy budget met |
