@@ -1,4 +1,4 @@
-"""frozen forward models. Training and screening use the same LIF dynamics."""
+"""Spiking models, fixed data splits and the frozen evaluator. Training and screening share the LIF dynamics."""
 
 from __future__ import annotations
 
@@ -13,9 +13,11 @@ from torch import nn
 from torch.nn import functional as F
 
 from afdc_optimizer import rate_impossible
-from torch_conv import ConvLIFNet, lif_sequence
+from torch_conv import ConvLIFNet, HardSpike, lif_sequence
 
 STEPS = 10
+# Clips per forward pass, and per gradient microbatch in the threshold baseline.
+BATCHES = {"fmnist": (250, 100), "nmnist": (1500, 1000), "shd": (500, 500), "dvs128": (24, 6)}
 
 
 def _fanout(size, channels):
@@ -25,6 +27,8 @@ def _fanout(size, channels):
 
 class FashionSNN(nn.Module):
     neurons = (16 * 28 * 28, 32 * 14 * 14, 128, 10)
+    classes, steps = 10, STEPS
+    input_fanout = None  # Real-valued pixels: the first projection multiplies, it does not count as SOPs.
 
     def __init__(self):
         super().__init__()
@@ -33,6 +37,9 @@ class FashionSNN(nn.Module):
         self.fc1 = nn.Linear(32 * 7 * 7, 128, bias=False)
         self.fc2 = nn.Linear(128, 10, bias=False)
         self.register_buffer("fmap2", _fanout(14, 32))
+
+    def retentions(self):
+        return self.conv1.weight.new_full((4,), 0.8)
 
     def project(self, x):
         return self.conv1(x)
@@ -53,11 +60,16 @@ class FashionSNN(nn.Module):
 
 class NMNIST(nn.Module):
     neurons = (64, 32, 10)
+    classes, steps = 10, STEPS
+    input_fanout = 64
 
     def __init__(self, checkpoint):
         super().__init__()
         for key in ("w1", "b1", "w2", "b2", "w3", "b3"):
             self.register_buffer(key, torch.as_tensor(checkpoint[key], dtype=torch.float32))
+
+    def retentions(self):
+        return self.w1.new_full((3,), 0.8)
 
     def project(self, x):
         return x @ self.w1 + self.b1
@@ -70,36 +82,81 @@ class NMNIST(nn.Module):
         yield lif_sequence(fired @ self.w3 + self.b3, beta[2], theta[2]), None, 0
 
 
-class GestureSNN(ConvLIFNet):
+class SpeechSNN(nn.Module):
+    """Spiking Heidelberg Digits: 140 pooled channels, 16 time steps, five output neurons vote per class."""
+
+    neurons = (256, 256, 128, 100)
+    classes, steps = 20, 16
+    input_fanout = 256
+
     def __init__(self):
-        super().__init__(cin=2, classes=11, height=64, width=64)
-        self.neurons = tuple(self.neuron_counts())
-        for i in range(1, 4):
-            self.register_buffer(f"fanout{i}", _fanout(64 >> i, 64), persistent=False)
+        super().__init__()
+        self.blocks = nn.ModuleList(
+            nn.Sequential(nn.Linear(a, b, bias=False), nn.BatchNorm1d(b))
+            for a, b in zip((140, *self.neurons), self.neurons)
+        )
+        self.leak_raw = nn.Parameter(torch.full((4,), 1.4))
+        self.drop = nn.Dropout(0.3)
+
+    def retentions(self):
+        return torch.sigmoid(self.leak_raw)
+
+    def current(self, x, i):
+        return self.blocks[i](x.flatten(0, 1)).unflatten(0, x.shape[:2])
 
     def project(self, x):
-        frames = x.reshape(len(x) * STEPS, 64, 64, 2).permute(0, 3, 1, 2).contiguous()
-        return self.bns[0](self.convs[0](frames)).reshape(len(x), STEPS, 64, 64, 64)
+        return self.current(x, 0)
+
+    def layers(self, current, theta, beta):
+        for i in range(4):
+            if i:
+                current = self.current(self.drop(fired), i)
+            fired = lif_sequence(current, beta[i], theta[i])
+            yield fired, fired if i < 3 else None, self.neurons[i + 1] if i < 3 else 0
+
+
+class GestureSNN(ConvLIFNet):
+    """Networks 2 and 3 of the study use more time steps, wider deep layers and several output neurons per class."""
+
+    def __init__(self, steps=STEPS, channels=64, votes=1):
+        super().__init__(cin=2, classes=11 * votes, height=64, width=64, channels=channels)
+        self.steps, self.outputs, self.classes = steps, 11 * votes, 11
+        self.neurons = (*self.neuron_counts()[:-1], self.outputs)
+        for i in range(1, 4):
+            self.register_buffer(f"fanout{i}", _fanout(64 >> i, self.channels[i]), persistent=False)
+        self.input_fanout = _fanout(64, self.channels[0]).reshape(-1, 1).expand(-1, 2).reshape(-1)
+
+    def project(self, x):
+        frames = x.reshape(len(x) * self.steps, 64, 64, 2).permute(0, 3, 1, 2).contiguous()
+        return self.bns[0](self.convs[0](frames)).unflatten(0, (len(x), self.steps))
 
     def layers(self, current, theta, beta):
         n = len(current)
         for i in range(4):
             if i:
                 current = self.bns[i](self.convs[i](pooled))
-                current = current.reshape(n, STEPS, *current.shape[1:])
+                current = current.reshape(n, self.steps, *current.shape[1:])
             fired = lif_sequence(current, beta[i], theta[i])
             pooled = self.pool(fired.flatten(0, 1))
             yield fired, pooled, getattr(self, f"fanout{i+1}") if i < 3 else self.hidden
-        fired = lif_sequence(self.fc1(pooled.reshape(n, STEPS, -1)), beta[4], theta[4])
-        yield fired, fired, self.classes
+        fired = lif_sequence(self.fc1(self.drop(pooled.reshape(n, self.steps, -1))), beta[4], theta[4])
+        yield fired, fired, self.outputs
         yield lif_sequence(self.fc2(fired), beta[5], theta[5]), None, 0
 
 
+MODELS = {"fmnist": FashionSNN, "nmnist": NMNIST, "shd": SpeechSNN, "dvs128": GestureSNN}
+
+
+def class_scores(model, fired):
+    """Output spikes summed over time, averaged over the neurons that vote for one class."""
+    return fired.sum(dim=1).unflatten(1, (model.classes, -1)).mean(dim=-1)
+
+
 def fit_logits(model, x, theta, beta):
-    """Only the threshold baseline and initial Fashion training build autograd graphs."""
+    """Only network training and the threshold baseline build autograd graphs."""
     for fired, _, _ in model.layers(model.project(x), theta, beta):
         pass
-    return fired.sum(dim=1)
+    return class_scores(model, fired)
 
 
 def _balanced_indices(labels):
@@ -129,43 +186,75 @@ class Benchmark:
         self.val = tuple(t[order] for t in self.val)
         self.n_val = len(order)
         with torch.no_grad():
-            self.cached = torch.cat([self.model.project(self.inputs(x)) for x in self.val[0].split(self.batch)])
+            parts = (self.model.project(self.inputs(x)) for x in self.val[0].split(self.batch))
+            for i, part in enumerate(parts):  # filled in place: on DVS128 a second copy would cost 2 GB of GPU memory
+                if i == 0:
+                    self.cached = part.new_empty((self.n_val, *part.shape[1:]))
+                self.cached[i * self.batch:i * self.batch + len(part)] = part
 
     def inputs(self, x):
         return x.to(self.device, dtype=torch.float32)
 
     @torch.no_grad()
-    def evaluate(self, theta, beta, *, test=False, cached=True):
-        """Check exact attainability after every layer/batch. Never screen on test data."""
+    def evaluate(self, theta, beta, *, test=False, cached=True, screen=True):
+        """Check exact attainability after every layer/batch. Never screen on test data.
+
+        A scored validation run leaves the class votes of every clip and the SOPs of every layer in `response`.
+        """
         x, labels = self.test if test else self.val
         n = len(labels)
         th, be = (torch.as_tensor(v, device=self.device, dtype=torch.float32) for v in (theta, beta))
         counts = [0] * len(self.model.neurons)
-        sop = 0
-        predictions = []
+        layer_sop = [0] * len(self.model.neurons)
+        votes = []
         layer_examples = 0
+        steps = self.model.steps
         for start in range(0, n, self.batch):
             end = min(start + self.batch, n)
             cur = self.cached[start:end] if cached and not test else self.model.project(self.inputs(x[start:end]))
             for i, (fired, active, fanout) in enumerate(self.model.layers(cur, th, be)):
                 layer_examples += end - start
                 counts[i] += int(torch.count_nonzero(fired))
-                opportunities = STEPS * self.model.neurons[i]
-                if not test and rate_impossible(counts[i], end * opportunities, n * opportunities):
+                opportunities = steps * self.model.neurons[i]
+                if screen and not test and rate_impossible(counts[i], end * opportunities, n * opportunities):
                     return None, dict(examples=end, layer_examples=layer_examples, spikes=counts,
                                       rejected_layer=i + 1, status="RATE_REJECTED")
                 # Only sufficient statistics are retained. Positive average-pool bins count once.
                 if isinstance(fanout, int):
                     if fanout:
-                        sop += int(torch.count_nonzero(active)) * fanout
+                        layer_sop[i] += int(torch.count_nonzero(active)) * fanout
                 else:
-                    sop += int(((active > 0) * fanout).sum(dtype=torch.float64))
-            predictions.append(fired.sum(dim=1).argmax(dim=1))
-        correct = int((torch.cat(predictions) == labels.to(self.device)).sum())
-        rates = [c / (n * STEPS * neurons) for c, neurons in zip(counts, self.model.neurons)]
+                    layer_sop[i] += int(((active > 0) * fanout).sum(dtype=torch.float64))
+            votes.append(class_scores(self.model, fired))
+        votes, sop = torch.cat(votes), sum(layer_sop)
+        correct = int((votes.argmax(dim=1) == labels.to(self.device)).sum())
+        if not test:
+            self.response = votes.cpu().numpy(), np.array(layer_sop) / n
+        rates = [c / (n * steps * neurons) for c, neurons in zip(counts, self.model.neurons)]
         metrics = sum(counts), correct, sop / n, rates
         return metrics, dict(examples=n, layer_examples=layer_examples, spikes=counts, correct=correct,
                              sop=sop / n, status="SCORED")
+
+    @torch.no_grad()
+    def potentials(self, clips=1000):
+        """Membrane potentials of the trained network on training clips, without their labels.
+
+        Returns a function: for a share, the potential that this share of all neurons and time steps exceeds, per layer.
+        """
+        chosen = torch.from_numpy(np.random.default_rng(0).permutation(len(self.fit[0]))[:clips])
+        theta, beta = (torch.as_tensor(v, device=self.device, dtype=torch.float32) for v in (self.theta, self.beta))
+        seen, layers = [], [[] for _ in self.theta]
+        HardSpike.watch = lambda v: seen.append(v.flatten()[::max(1, v.numel() // 20_000)].cpu())
+        try:
+            for part in chosen.split(self.batch):
+                current = self.model.project(self.inputs(self.fit[0][part]))
+                for i, _ in enumerate(self.model.layers(current, theta, beta)):
+                    layers[i] += seen
+                    seen.clear()
+        finally:
+            HardSpike.watch = None
+        levels = [torch.cat(values).sort().values.numpy() for values in layers]
+        return lambda share: np.array([v[int((1 - share) * (len(v) - 1))] for v in levels], dtype=float)
 
 
 def digest_tensors(tensors):
@@ -177,72 +266,52 @@ def digest_tensors(tensors):
     return digest.hexdigest()
 
 
-def load_event(name, data_dir, checkpoint, device):
-    """Use the exact fit/validation indices from run_benchmark.py prepare, not test labels."""
-    prefix = "dvs" if name == "dvs128" else "nmnist"
-    def read(suffix):
-        return np.load(Path(data_dir) / f"{prefix}_{suffix}.npy", allow_pickle=False)
+def make_benchmark(name, model, splits):
+    """Freeze a trained network at its own starting point: threshold 1 and its trained leak in every layer."""
+    beta = model.retentions().detach().cpu().numpy().astype(float)
+    return Benchmark(name, model, np.ones(len(beta)), beta, *splits, *BATCHES[name])
 
-    x, y = read("train_frames"), read("train_labels")
-    fit, val = read("train_idx"), read("val_idx")
-    xt, yt = read("test_frames"), read("test_labels")
-    sizes = (967, 110, 264, 8192) if name == "dvs128" else (54001, 5999, 10000, 578)
-    if (len(fit), len(val), len(yt), x.shape[-1]) != sizes or x.shape != (len(y), STEPS, sizes[-1]):
-        raise ValueError(f"Unexpected {name} split sizes or frame dimensions")
-    if not np.array_equal(np.sort(np.r_[fit, val]), np.arange(len(y))) or xt.shape != (len(yt), *x.shape[1:]):
-        raise ValueError("Expected disjoint, exhaustive fit/validation indices and compatible test frames")
-    if name == "nmnist":
-        with np.load(checkpoint, allow_pickle=False) as ck:
-            model = NMNIST(ck)
-            theta, beta = ck["thetas"], ck["betas"]
-        batch, micro = 1500, 1000
-    elif name == "dvs128":
-        model = GestureSNN()
-        model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True)["state"])
-        theta = torch.stack(list(model.theta)).detach().numpy()
-        beta = model.retentions().detach().numpy()
-        batch, micro = 22, 5
+
+def load_splits(name, data_dir, steps=STEPS):
+    """Fixed (fit, val, test) tensors. Test labels never reach training or a search. `steps`: time bins of DVS128."""
+    folder = Path(data_dir)
+    if name == "fmnist":
+        x, y, xt, yt = _fashion(folder)
+        fit, val = [], []
+        rng = np.random.default_rng(2026)
+        for cls in range(10):
+            indices = rng.permutation(np.flatnonzero(y == cls))
+            val.extend(indices[:100])
+            fit.extend(indices[600:])
+    elif name in ("shd", "dvs128"):
+        file = f"{name}.npz" if steps == STEPS else f"{name}_{steps}.npz"
+        with np.load(folder / file, allow_pickle=False) as data:
+            x, y, part = np.log1p(data["counts"].astype(np.float32)), data["y"], data["part"]
+        fit, val, test = (np.flatnonzero(part == p) for p in ("fit", "val", "test"))
+        xt, yt = x[test], y[test]
     else:
-        raise ValueError(name)
+        x, y, fit, val, xt, yt = (
+            np.load(folder / f"nmnist_{part}.npy", allow_pickle=False)
+            for part in ("train_frames", "train_labels", "train_idx", "val_idx", "test_frames", "test_labels")
+        )
+        if not np.array_equal(np.sort(np.r_[fit, val]), np.arange(len(y))):
+            raise ValueError("Expected disjoint, exhaustive fit/validation indices")
+    expected = {"fmnist": (54000, 1000, 10000, (1, 28, 28)), "nmnist": (54001, 5999, 10000, (STEPS, 578)),
+                "shd": (6150, 2006, 1840, (16, 140)), "dvs128": (960, 216, 288, (steps, 8192))}[name]
+    if (len(fit), len(val), len(yt), x.shape[1:]) != expected or xt.shape != (len(yt), *expected[-1]):
+        raise ValueError(f"Unexpected {name} split sizes or frame dimensions")
 
-    def split(idx):
-        return torch.from_numpy(x[idx]), torch.as_tensor(y[idx], dtype=torch.long)
+    def pair(inputs, labels):
+        return torch.from_numpy(inputs), torch.as_tensor(labels, dtype=torch.long)
 
-    return Benchmark(name, model.to(device), theta.astype(float), beta.astype(float), split(fit), split(val),
-                     (torch.from_numpy(xt), torch.as_tensor(yt, dtype=torch.long)), batch, micro)
+    return pair(x[fit], y[fit]), pair(x[val], y[val]), pair(xt, yt)
 
 
-def load_fashion(data_dir, checkpoint, device, *, train=False):
-    """Explicit one-time training; never overwrite an existing checkpoint during resume."""
+def _fashion(folder):
     from torchvision.datasets import FashionMNIST
 
-    train_ds = FashionMNIST(str(data_dir), train=True, download=train)
-    test_ds = FashionMNIST(str(data_dir), train=False, download=train)
-    x = train_ds.data.float().unsqueeze(1) / 255
-    y = train_ds.targets
-    fit, val = [], []
-    rng = np.random.default_rng(2026)
-    for cls in range(10):
-        indices = rng.permutation(np.flatnonzero(y.numpy() == cls))
-        val.extend(indices[:100])
-        fit.extend(indices[600:])
-    torch.manual_seed(2026)
-    model = FashionSNN().to(device)
-    if Path(checkpoint).exists():
-        model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
-    elif train:
-        opt = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
-        theta, beta = torch.ones(4, device=device), torch.full((4,), 0.8, device=device)
-        for _ in range(8):
-            for idx in torch.as_tensor(fit)[torch.randperm(len(fit))].split(256):
-                opt.zero_grad(set_to_none=True)
-                scores = fit_logits(model, x[idx].to(device), theta, beta)
-                F.cross_entropy(scores, y[idx].to(device)).backward()
-                opt.step()
-        Path(checkpoint).parent.mkdir(parents=True, exist_ok=True)
-        torch.save(model.state_dict(), checkpoint)
-    else:
-        raise FileNotFoundError(f"Restore {checkpoint} or explicitly enable one-time Fashion training")
-    test = (test_ds.data.float().unsqueeze(1) / 255, test_ds.targets)
-    return Benchmark("fmnist", model, np.ones(4), np.full(4, 0.8), (x[fit], y[fit]),
-                     (x[val], y[val]), test, 250, 100)
+    arrays = []
+    for train in (True, False):
+        data = FashionMNIST(str(folder), train=train, download=True)  # downloads only if missing
+        arrays += [data.data.float().unsqueeze(1).numpy() / 255, data.targets.numpy()]
+    return arrays

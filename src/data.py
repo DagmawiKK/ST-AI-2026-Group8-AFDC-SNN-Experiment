@@ -1,10 +1,17 @@
-"""Event readers, fixed-grid encoders, and the validation split from Section 3."""
+"""Event readers, fixed-grid encoders and splits. Builds the benchmark data from the official raw files:
+
+    python3 src/data.py {nmnist,shd,dvs128} --raw FOLDER --output data/processed
+"""
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
+import struct
 import tarfile
+import zipfile
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -21,12 +28,17 @@ DVS_BINS = 10
 # sit near chance for a nearest-centroid readout.
 DVS_POOL = 2
 DVS_SIZE = 128
+SHD_BINS = 16
+SHD_CHANNELS = 140
+SHD_VAL_SPEAKERS = (6, 7, 8)
+SHD_TEST_SPEAKERS = (4, 5)
+DVS_VAL_PEOPLE = (1, 4, 15, 18)
 SPLIT_SEED = 2026
 VAL_FRACTION = 0.10
 
 
-def read_nmnist_bin(path: Path):
-    raw = np.fromfile(path, dtype=np.uint8)
+def read_nmnist_bin(content: bytes):
+    raw = np.frombuffer(content, dtype=np.uint8)
     usable = raw.size - (raw.size % 5)
     raw = raw[:usable].reshape(-1, 5)
     x = raw[:, 0].astype(np.int16)
@@ -104,25 +116,33 @@ def _write_memmap(path, frames_iter, n, n_bins, din):
     return int(kept), int(valid)
 
 
+def _nmnist_files(root: Path, split: str):
+    """(label, reader) of every recording in path order, from Train.zip / Test.zip or their unpacked folders."""
+    archive = next(root.rglob(f"{split}.zip"), None)
+    if archive:
+        bundle = zipfile.ZipFile(archive)
+        names = sorted(name for name in bundle.namelist() if name.endswith(".bin"))
+        return [(int(Path(name).parent.name), partial(bundle.read, name)) for name in names]
+    files = sorted((p.parent.name, p.name, p) for p in root.rglob("*.bin") if split in p.parts)
+    return [(int(label), path.read_bytes) for label, _, path in files]
+
+
 def prepare_nmnist(root: Path, processed: Path):
-    train_dir = root / "Train"
-    test_dir = root / "Test"
-    train_files = sorted(train_dir.glob("*/*.bin"))
-    test_files = sorted(test_dir.glob("*/*.bin"))
+    train_files, test_files = _nmnist_files(root, "Train"), _nmnist_files(root, "Test")
     if len(train_files) != 60000 or len(test_files) != 10000:
         raise RuntimeError(f"Unexpected N-MNIST counts: {len(train_files)} train, {len(test_files)} test")
     din = (NMNIST_SIZE // NMNIST_POOL) ** 2 * 2
 
     def frames(files):
-        for path in files:
-            x, y, p, t = read_nmnist_bin(path)
+        for _, read in files:
+            x, y, p, t = read_nmnist_bin(read())
             yield encode_events(x, y, p, t, NMNIST_SIZE, NMNIST_SIZE, NMNIST_POOL, NMNIST_BINS, NMNIST_BIN_US)
 
     processed.mkdir(parents=True, exist_ok=True)
     train_kept, train_valid = _write_memmap(processed / "nmnist_train_frames.npy", frames(train_files), 60000, NMNIST_BINS, din)
     test_kept, test_valid = _write_memmap(processed / "nmnist_test_frames.npy", frames(test_files), 10000, NMNIST_BINS, din)
-    train_labels = np.array([int(path.parent.name) for path in train_files], dtype=np.int64)
-    test_labels = np.array([int(path.parent.name) for path in test_files], dtype=np.int64)
+    train_labels = np.array([label for label, _ in train_files], dtype=np.int64)
+    test_labels = np.array([label for label, _ in test_files], dtype=np.int64)
     np.save(processed / "nmnist_train_labels.npy", train_labels)
     np.save(processed / "nmnist_test_labels.npy", test_labels)
     train_idx, val_idx = stratified_split(train_labels, VAL_FRACTION, SPLIT_SEED)
@@ -160,6 +180,89 @@ def prepare_nmnist(root: Path, processed: Path):
         )
     (processed / "nmnist_meta.json").write_text(json.dumps(meta, indent=2))
     return meta
+
+
+def _save_counts(path: Path, counts, labels, parts):
+    """Event counts per clip, time bin and input channel. Counts above 255 are cut to fit one byte."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial_file = path.with_name("partial.npz")  # an interrupted build never looks finished
+    np.savez_compressed(partial_file, counts=np.minimum(np.array(counts), 255).astype(np.uint8),
+                        y=np.array(labels, dtype=np.int64), part=np.array(parts))
+    partial_file.replace(path)
+
+
+def prepare_shd(root: Path, processed: Path):
+    """Spiking Heidelberg Digits (needs h5py): 16 equal time bins per clip, 700 / 5 = 140 channels.
+
+    Splits never share a speaker: 6, 7 and 8 are held out of the official
+    training file for validation; the test split is speakers 4 and 5, who
+    appear only in the official test file.
+    """
+    import h5py
+
+    counts, labels, parts = [], [], []
+    for split in ("train", "test"):
+        with h5py.File(next(root.rglob(f"shd_{split}.h5"))) as data:
+            speakers = data["extra/speaker"][:]
+            times, units = data["spikes/times"][:], data["spikes/units"][:]
+            for i, (speaker, label) in enumerate(zip(speakers, data["labels"][:])):
+                if split == "test" and speaker not in SHD_TEST_SPEAKERS:
+                    continue
+                t = times[i]
+                bins = np.minimum((t * SHD_BINS / t.max()).astype(int), SHD_BINS - 1)
+                cells = np.bincount(bins * SHD_CHANNELS + units[i] // 5, minlength=SHD_BINS * SHD_CHANNELS)
+                counts.append(cells.reshape(SHD_BINS, SHD_CHANNELS))
+                labels.append(label)
+                parts.append("test" if split == "test" else "val" if speaker in SHD_VAL_SPEAKERS else "fit")
+    _save_counts(processed / "shd.npz", counts, labels, parts)
+
+
+def read_aedat(content: bytes):
+    """Polarity events of an AEDAT 3.1 recording as (x, y, polarity, time in microseconds), in time order."""
+    end = b"#!END-HEADER\r\n"
+    offset, packets = content.index(end) + len(end), []
+    while offset < len(content):
+        kind, _, size, _, overflow, _, number, valid = struct.unpack_from("<HH6I", content, offset)
+        offset += 28
+        if kind == 1:
+            if size != 8 or overflow:
+                raise RuntimeError("Unexpected AEDAT event layout")
+            packet = np.frombuffer(content, "<u4", 2 * number, offset).reshape(-1, 2)
+            packets.append(packet if valid == number else packet[packet[:, 0] & 1 == 1])
+        offset += size * number
+    data, time = np.concatenate(packets).T
+    if np.any(time[1:] < time[:-1]):
+        order = np.argsort(time, kind="stable")
+        data, time = data[order], time[order]
+    return (data >> 17) & 0x1FFF, (data >> 2) & 0x1FFF, (data >> 1) & 1, time
+
+
+def prepare_dvs128(root: Path, processed: Path, n_bins: int = DVS_BINS):
+    """DVS128 Gesture from IBM's original recordings: equal time bins per gesture on a 64 x 64 x 2 grid.
+
+    Every labelled gesture is used from start to end. Splits never share a
+    person: 1, 4, 15 and 18 are held out of IBM's training list for
+    validation; the test split is IBM's own, people 24 to 29.
+    """
+    folder = next(root.rglob("trials_to_train.txt")).parent
+    size = DVS_SIZE // DVS_POOL
+    counts, labels, parts = [], [], []
+    for split in ("train", "test"):
+        for name in sorted(filter(None, (folder / f"trials_to_{split}.txt").read_text().split())):
+            stem = Path(name).stem
+            person = int(stem[4:6])
+            x, y, polarity, time = read_aedat((folder / f"{stem}.aedat").read_bytes())
+            pixel = ((y // DVS_POOL) * size + x // DVS_POOL) * 2 + polarity
+            gestures = np.loadtxt(folder / f"{stem}_labels.csv", delimiter=",", skiprows=1, dtype=np.int64, ndmin=2)
+            for label, start, stop in gestures:
+                first, last = np.searchsorted(time, (start, stop))
+                bins = (time[first:last].astype(np.int64) - start) * n_bins // (stop - start)
+                cells = np.bincount(bins * size * size * 2 + pixel[first:last], minlength=n_bins * size * size * 2)
+                counts.append(np.minimum(cells, 255).astype(np.uint8).reshape(n_bins, -1))
+                labels.append(label - 1)
+                parts.append("test" if split == "test" else "val" if person in DVS_VAL_PEOPLE else "fit")
+    file = "dvs128.npz" if n_bins == DVS_BINS else f"dvs128_{n_bins}.npz"
+    _save_counts(processed / file, counts, labels, parts)
 
 
 def parse_dvs_array(obj):
@@ -390,3 +493,21 @@ def prepare_dvs_archives(train_tar: Path, test_tar: Path, processed: Path):
         )
     (processed / "dvs_meta.json").write_text(json.dumps(meta, indent=2))
     return meta
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("dataset", choices=("nmnist", "shd", "dvs128"))
+    parser.add_argument("--raw", type=Path, default=Path("data"), help="Folder that holds the official files, at any depth")
+    parser.add_argument("--output", type=Path, default=Path("data/processed"))
+    parser.add_argument("--bins", type=int, default=DVS_BINS, help="Time bins per gesture, DVS128 only")
+    args = parser.parse_args()
+    if args.dataset == "dvs128":
+        prepare_dvs128(args.raw, args.output, args.bins)
+    else:
+        {"nmnist": prepare_nmnist, "shd": prepare_shd}[args.dataset](args.raw, args.output)
+    print(f"{args.dataset}: built from the official files in {args.output}")
+
+
+if __name__ == "__main__":
+    main()

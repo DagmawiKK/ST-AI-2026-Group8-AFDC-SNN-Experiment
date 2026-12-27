@@ -1,12 +1,26 @@
-"""Run the screened protocol, preserving the earlier JSONs as historical evidence."""
+"""Benchmark: frozen networks, and the same 620 tries on them for every method and every search seed.
+
+Searches do not depend on each other, so several run side by side, each in its own process with its own copy of the
+network. A search gives the same result alone and in company; only the waiting time changes.
+"""
 
 from __future__ import annotations
+
+import os
+
+# One processor core per process, before NumPy starts: searches run side by side, and more threads than cores slow all of
+# them down. The number of threads can also change the last digit of a sum, so it stays the same everywhere.
+os.environ.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # needed for repeatable matrix products on a GPU
 
 import argparse
 import gzip
 import hashlib
 import json
+import multiprocessing
+import threading
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
 from pathlib import Path
 
@@ -15,15 +29,49 @@ import torch
 from torch.nn import functional as F
 
 from afdc_optimizer import (
-    AFDCConfig, _ScreenedSearch, _make_result, constraint_violation, deb_dominates, decode,
-    epsilon_schedule, floor_correct_count, run_afdc_woa, run_bayesian_opt, run_penalty_de,
-    run_afdc_optimizer, run_pso, sop_excess,
+    AFDCConfig, _ScreenedSearch, _final_flags, _make_result, constraint_violation, deb_dominates, decode,
+    epsilon_schedule, floor_correct_count, run_afdc_optimizer, run_bayesian_opt, run_penalty_de,
+    run_pso, sop_excess,
 )
-from snn_eval import STEPS, digest_tensors, fit_logits, load_event, load_fashion
-from benchmark_report import DATASETS, FAMILIES, summarize_benchmark
+from foresight import run_afdc, run_pso_foresight, run_random_foresight
+from rivals import run_cma_es, run_nsga2, run_one_factor, run_threshold_balancing
+from snn_eval import STEPS, digest_tensors, fit_logits, load_splits
+from study_plan import BUDGETS, DATASETS, DETERMINISTIC, NETWORKS, RIVALS, SEEDS, parts
+from study_report import load_states, print_report
+from train_networks import TARGET, TRAIN_SEED, get_benchmark, recipe_of
 
-CORE = ("afdc", *FAMILIES["main"], *FAMILIES["ablation"])
+PILOT = dict(seeds=2, generations=5, train_seed=900)  # small test of the whole chain on a network outside the study
+SIDE_BY_SIDE = {"nmnist": 8, "shd": 8, "dvs128": 3, "fmnist": 4}  # most searches at once; more add nothing once the GPU is busy
 SG_LR = 0.001
+SOURCES = ("afdc_optimizer.py", "feasibility_step.py", "foresight.py", "lif.py", "rivals.py", "run_benchmark.py",
+           "snn_eval.py", "torch_conv.py", "train_networks.py")
+FORESIGHT = (run_afdc, run_pso_foresight, run_random_foresight)
+ARMS = {
+    "afdc": (run_afdc, {}),
+    # Standard methods
+    "standard_de": (run_penalty_de, dict(standard_de=True)),
+    "pso": (run_pso, {}),
+    "bo": (run_bayesian_opt, {}),
+    "sg_threshold": (None, {}),  # gradient based, see run_threshold
+    "cma_es": (run_cma_es, {}),
+    "nsga2": (run_nsga2, {}),
+    # Rules that tune one number
+    "one_factor": (run_one_factor, {}),
+    "threshold_balancing": (run_threshold_balancing, {}),
+    # AFDC with one part taken out
+    "theta_only": (run_afdc, dict(tune_beta=False)),
+    "no_pairing": (run_afdc, dict(paired=False)),
+    "penalty": (run_afdc, dict(penalty=True)),
+    "no_foresight": (run_afdc_optimizer, dict(step="none")),  # AFDC as first published
+    "no_evolution": (run_random_foresight, {}),
+    # A standard method with AFDC's start and foresight
+    "pso_foresight": (run_pso_foresight, {}),
+}
+
+
+def has_band(cfg):
+    """One part of the study runs without the firing-rate check."""
+    return cfg.r_max < 1
 
 
 class Ledger:
@@ -33,6 +81,7 @@ class Ledger:
         self.bench = bench
         self.cfg = cfg
         self.records = []
+        self.scored = []  # (setting, metrics) of every try inside the firing band
         self.units = 0
         self.limit = cfg.n_agents * (cfg.n_generations + 1)
 
@@ -46,8 +95,10 @@ class Ledger:
 
     def evaluate(self, z):
         th, be = decode(z, self.bench.theta, self.bench.beta, self.cfg)
-        metrics, record = self.bench.evaluate(th, be)
+        metrics, record = self.bench.evaluate(th, be, screen=has_band(self.cfg))
         self.charge(record, th, be)
+        if metrics is not None:
+            self.scored.append((np.array(z), metrics))
         return metrics
 
 
@@ -118,58 +169,86 @@ def run_threshold(ledger, rng):
     return out
 
 
+def _keep_floor(result, ledger):
+    """One rule for all methods: return the lowest-energy try that keeps the accuracy floor and the firing band.
+
+    The start always qualifies. The searches themselves are not affected.
+    """
+    n_val, cfg = ledger.bench.n_val, ledger.cfg
+    floor = floor_correct_count(ledger.scored[0][1][1], n_val, cfg.delta)
+    allowed = [(z, metrics) for z, metrics in ledger.scored if metrics[1] >= floor]
+    result.z, (result.spikes, result.correct, result.sop, result.layer_rates) = min(allowed, key=lambda t: t[1][2])
+    flags = _final_flags(result.correct, floor, result.sop, result.b_sop, result.eps_final, result.layer_rates, cfg)
+    result.acc_floor_held, result.hom_held, result.sop_budget_held = flags
+    result.feasible = all(flags)
+
+
 def run_arm(method, seed, bench, cfg):
     ledger = Ledger(bench, cfg)
     rng = np.random.default_rng(seed)
-    args = ledger.evaluate, len(bench.theta) * 2, bench.n_val, rng, cfg
     if method == "sg_threshold":
         result = run_threshold(ledger, rng)
-    elif method in ("penalty_de", "standard_de"):
-        result = run_penalty_de(*args, standard_de=method == "standard_de")
-    elif method in ("pso", "bo", "afdc_woa"):
-        result = {"pso": run_pso, "bo": run_bayesian_opt, "afdc_woa": run_afdc_woa}[method](*args)
-    elif method in ("afdc", "afdc_jde", "deb_no_pair", "theta_only"):
-        result = run_afdc_optimizer(*args, use_jde=method == "afdc_jde", paired_crossover=method != "deb_no_pair",
-                                 tune_beta=method != "theta_only")
     else:
-        raise ValueError(method)
-    if not ledger.limit == len(ledger.records) == result.n_evals == len(result.curve_sop):
+        solver, options = ARMS[method]
+        if solver in FORESIGHT:
+            options = dict(options, response=lambda: bench.response, labels=bench.val[1].numpy())
+        elif solver is run_threshold_balancing:
+            options = dict(theta0=bench.theta, potentials=bench.potentials())
+        result = solver(ledger.evaluate, 2 * len(bench.theta), bench.n_val, rng, cfg, **options)
+    used = len(ledger.records)
+    if not used == result.n_evals == len(result.curve_sop) or (used < ledger.limit and method not in DETERMINISTIC):
         raise RuntimeError("Mismatch between charged slots and solver trace")
     if sum(r["status"] == "RATE_REJECTED" for r in ledger.records) != result.n_rejected:
         raise RuntimeError("Evaluator and solver disagree about the rate gate")
     if not result.hom_held:
         raise RuntimeError("Returned an unscreened or invalid solution")
-    # The final re-ranking can change the incumbent at termination.
-    result.curve_sop[-1] = result.sop
-    result.curve_acc[-1] = result.correct / bench.n_val
+    _keep_floor(result, ledger)
     return result, ledger
 
 
-def protocol(bench, cfg, methods):
+def fingerprint(meta):
+    return hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()
+
+
+def describe(bench, train_seed, recipe, cfg, pilot, methods):
+    """Everything that can change a result. The number of seeds is not part of it, so seeds can be added."""
     source = hashlib.sha256()
-    for name in ("afdc_optimizer.py", "run_benchmark.py", "snn_eval.py", "torch_conv.py"):
-        source.update(Path(__file__).with_name(name).read_bytes())
-    meta = dict(dataset=bench.name, config=asdict(cfg), steps=STEPS, methods=list(methods), sg_lr=SG_LR,
+    for file in SOURCES:
+        source.update(Path(__file__).with_name(file).read_bytes())
+    return dict(dataset=bench.name, config=asdict(cfg), methods=list(methods), pilot=pilot, sg_lr=SG_LR,
+                recipe=recipe, train_seed=train_seed, weights=digest_tensors(bench.model.state_dict().values()),
                 batch=bench.batch, microbatch=bench.microbatch, code=source.hexdigest(),
-                weights=digest_tensors(bench.model.state_dict().values()),
-                initial=digest_tensors([bench.theta, bench.beta]),
                 split=digest_tensors([*bench.fit, *bench.val, *bench.test]),
                 torch=str(torch.__version__), numpy=np.__version__, cuda=torch.version.cuda,
                 device=torch.cuda.get_device_name(bench.device) if bench.device.type == "cuda" else str(bench.device))
-    key = hashlib.sha256(json.dumps(meta, sort_keys=True).encode()).hexdigest()
-    return key, meta
 
 
-def _metrics(bench, cfg, val, test, fixed_input):
+def saving_curve(records, start_sop, floor, tries):
+    """Best energy saving (%) after each try, counting only tries that hold the floor and the firing band.
+
+    A method that stops early keeps its last value.
+    """
+    best, curve = 0.0, []
+    for record in records:
+        if record["status"] == "SCORED" and record["correct"] >= floor:
+            best = max(best, 100 * (1 - record["sop"] / start_sop))
+        curve.append(best)
+    return curve + [best] * (tries - len(curve))
+
+
+def _metrics(bench, cfg, val, test):
+    """Counts per clip. Total SOPs add the fixed input projection, which no setting can change."""
     values = {}
-    for tag, (spikes, correct, sop, rates), n in (("val", val, bench.n_val), ("test", test, len(bench.test[1]))):
-        values[tag + "_acc"] = correct / n
-        values[tag + "_spikes_per_sample"] = spikes / n
+    fanout = bench.model.input_fanout
+    for tag, (spikes, correct, sop, rates), (x, y) in (("val", val, bench.val), ("test", test, bench.test)):
+        values[tag + "_acc"] = correct / len(y)
+        values[tag + "_spikes_per_sample"] = spikes / len(y)
         values[tag + "_sop_per_sample"] = sop
         values[tag + "_energy_uj"] = sop * cfg.e_ac_pj * 1e-6
         values[tag + "_layer_rates"] = rates
-        if tag in fixed_input:
-            values[tag + "_total_sop_per_sample"] = sop + fixed_input[tag]
+        if fanout is not None:
+            sites = torch.count_nonzero(x, dim=(0, 1)).double()
+            values[tag + "_total_sop_per_sample"] = sop + float((sites * fanout).sum()) / len(y)
     return values
 
 
@@ -179,129 +258,264 @@ def _save(path, state):
     tmp.replace(path)
 
 
-def _resume(path, key, methods, n_seeds):
+def _check_saved_tries(bench, cfg, rows, folder):
+    """Methods can be added to finished searches only if the new code still measures exactly the same.
+
+    One saved try of every finished method is measured again.
+    """
+    for row in {r["method"]: r for r in rows}.values():
+        with gzip.open(folder / row["trace"], "rt") as saved:
+            record = next(r for r in reversed(json.load(saved)["records"]) if r["status"] == "SCORED")
+        _, again = bench.evaluate(np.array(record["theta"]), np.array(record["beta"]), screen=has_band(cfg))
+        if any(record[key] != again.get(key) for key in ("spikes", "correct", "sop")):
+            raise ValueError(f"Protocol changed: a saved try of {row['method']} no longer gives the saved numbers")
+
+
+def _resume(path, meta, bench, cfg):
+    """Continue a saved run, or add methods to it. Finished searches stay as they are."""
     state = json.loads(path.read_text())
-    manifest_key = hashlib.sha256(json.dumps(state.get("manifest"), sort_keys=True).encode()).hexdigest()
-    if state.get("protocol_id") != key or manifest_key != key:
-        raise ValueError("Protocol changed: use a fresh output directory; never merge earlier rows")
-    seen = set()
+    old = state["manifest"]
+    changed = [key for key in old if key not in ("code", "methods") and old[key] != json.loads(json.dumps(meta[key]))]
+    if changed or not set(old["methods"]) <= set(meta["methods"]):
+        raise ValueError(f"Protocol changed ({', '.join(changed) or 'methods'}). Move {path} away to start again; "
+                         "results under different conditions are never mixed")
+    done = set()
     for row in state["rows"]:
         pair = row["method"], row["seed"]
-        if pair in seen or pair[0] not in methods or pair[1] not in range(n_seeds) or row.get("protocol_id") != key:
-            raise ValueError(f"Invalid or duplicate result: {pair}")
         trace = path.parent / row["trace"]
-        if not trace.is_file() or hashlib.sha256(trace.read_bytes()).hexdigest() != row.get("trace_sha256"):
-            raise ValueError(f"Restore the matching audit log for {pair} before resuming")
-        seen.add(pair)
-    return state, seen
+        if pair in done or not trace.is_file() or hashlib.sha256(trace.read_bytes()).hexdigest() != row["trace_sha256"]:
+            raise ValueError(f"Duplicate row, or no matching audit log, for {pair}")
+        done.add(pair)
+        row.setdefault("code", old["code"])
+    if old["code"] != meta["code"]:
+        _check_saved_tries(bench, cfg, state["rows"], path.parent)
+    if state["protocol_id"] != fingerprint(meta):
+        state.setdefault("earlier_protocol_ids", []).append(state["protocol_id"])
+        state.update(manifest=meta, protocol_id=fingerprint(meta))
+    return state, done
 
 
-def run_suite(bench, output, *, hybrids=False, seed_limit=None, verify=False):
-    """Run seed-major so a session can end after a complete paired seed."""
-    cfg = AFDCConfig(sop_budget_ratio=0.80 if bench.name == "dvs128" else 0.75)
-    methods = CORE + (FAMILIES["hybrid"] if hybrids else ())
-    _, expected_n, n_seeds = DATASETS[bench.name]
-    if bench.n_val != expected_n or not 1 <= (seed_limit if seed_limit is not None else n_seeds) <= n_seeds:
-        raise ValueError("Unexpected validation size or seed limit")
-    ck, _ = bench.evaluate(bench.theta, bench.beta)
-    if ck is None:
-        raise ValueError("Frozen checkpoint fails the rate screen. Check data and weights before calibration.")
-    expected_correct = {"nmnist": 5691, "dvs128": 98}.get(bench.name)
-    if expected_correct is not None and ck[1] != expected_correct:
-        raise ValueError(f"Checkpoint validation mismatch: {ck[1]} vs {expected_correct}")
-    if verify:
-        if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != ck:
-            raise ValueError("Cached and uncached checkpoint metrics disagree")
-        print(f"{bench.name}: cached and uncached agree, {ck[1]}/{bench.n_val} correct; rates={ck[3]}")
+def search(bench, method, seed, cfg, key, weights, folder, file):
+    """One complete search and its audit log. Returns the finished row of the results file."""
+    clock = time.perf_counter()
+    res, ledger = run_arm(method, seed, bench, cfg)
+    elapsed = time.perf_counter() - clock
+    if digest_tensors(bench.model.state_dict().values()) != weights:
+        raise RuntimeError("Not the frozen network of this study, or its parameters or buffers changed")
+    th, be = decode(res.z, bench.theta, bench.beta, cfg)
+    test, _ = bench.evaluate(th, be, test=True)  # only the returned answer
+    row = _metrics(bench, cfg, (res.spikes, res.correct, res.sop, res.layer_rates), test)
+    start = ledger.scored[0][1]
+    floor = floor_correct_count(start[1], bench.n_val, cfg.delta)
+    row.update(method=method, seed=seed, theta=th.tolist(), beta=be.tolist(), elapsed_seconds=elapsed,
+               curve_saving=saving_curve(ledger.records, start[2], floor, ledger.limit), forward_units=ledger.units,
+               backward_passes=sum(r.get("backward_passes", 0) for r in ledger.records))
+    for field in ("n_evals", "n_rejected", "feasible", "acc_floor_held", "hom_held", "sop_budget_held",
+                  "b_sop", "eps_final"):
+        row[field] = getattr(res, field)
+    row["trace"] = f"traces/{file}/{method}_{seed:02d}.json.gz"
+    audit = folder / row["trace"]
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(audit, "wt") as out:
+        json.dump(dict(protocol_id=key, method=method, seed=seed, records=ledger.records), out, allow_nan=False)
+    row["trace_sha256"] = hashlib.sha256(audit.read_bytes()).hexdigest()
+    return row
+
+
+# ---- Running searches side by side -----------------------------------------------------------------------------------
+
+def open_network(name, data_dir, folder, network, device, pilot=False):
+    recipe = recipe_of(name, network)
+    splits = load_splits(name, data_dir, recipe.get("model", {}).get("steps", STEPS))
+    first_seed = PILOT["train_seed"] if pilot else TRAIN_SEED
+    return get_benchmark(name, splits, first_seed + network - 1, folder, device, recipe)
+
+
+def make_repeatable():
+    torch.set_num_threads(1)
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
+
+
+def usable_cores():
+    """Processor cores this program may use. A shared server often allows fewer than the machine has."""
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    group = Path("/sys/fs/cgroup")
+    for files in (("cpu.max",), ("cpu/cpu.cfs_quota_us", "cpu/cpu.cfs_period_us")):
+        try:
+            quota, period = " ".join((group / file).read_text() for file in files).split()
+        except (OSError, ValueError):
+            continue
+        if quota not in ("max", "-1"):
+            cores = min(cores, int(quota) // int(period))
+    return max(1, cores)
+
+
+def searches_at_once(bench):
+    """As many as the dataset gains from, with a processor core and enough GPU memory for each."""
+    count = min(SIDE_BY_SIDE.get(bench.name, 1), usable_cores())
+    if bench.device.type == "cuda":
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(bench.device)
+        bench.evaluate(bench.theta, bench.beta)
+        x, y = (t[:bench.microbatch].to(bench.device) for t in bench.fit)
+        theta, beta = (torch.tensor(v, dtype=torch.float32, device=bench.device) for v in (bench.theta, bench.beta))
+        F.cross_entropy(fit_logits(bench.model, x.float(), theta.requires_grad_(), beta), y).backward()
+        need = 1.2 * torch.cuda.max_memory_reserved(bench.device) + 0.7e9  # some slack, and what CUDA itself takes
+        free = torch.cuda.mem_get_info(bench.device)[0] + torch.cuda.memory_reserved(bench.device)
+        count = min(count, int(free / need))
+    return max(1, count)
+
+
+def _open_worker(opener, source):
+    """Load this process's own copy of the network. The process ends when the main program ends, however that happens."""
+    global _bench
+    threading.Thread(target=lambda: (multiprocessing.parent_process().join(), os._exit(1)), daemon=True).start()
+    make_repeatable()
+    _bench, _ = opener(*source)
+
+
+def _work(job):
+    return search(_bench, *job)
+
+
+def side_by_side(jobs, workers, source):
+    """Yield the finished rows of all jobs, in the order in which they finish."""
+    pool = ProcessPoolExecutor(min(workers, len(jobs)), multiprocessing.get_context("spawn"), _open_worker, (open_network, source))
+    try:
+        for done in as_completed([pool.submit(_work, job) for job in jobs]):
+            yield done.result()
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def reaches_target(name, network, bench, start):
+    return network == 1 or start[1] >= TARGET.get(name, 0) * bench.n_val
+
+
+def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
+    """Run what is missing of one part. Every finished search is saved at once, so the run can stop at any time."""
+    planned = PILOT["seeds"] if pilot else part.seeds
+    limits = dict(sop_budget_ratio=BUDGETS[name], **(dict(n_generations=PILOT["generations"]) if pilot else {}))
+    cfg = AFDCConfig(**{**limits, **part.limits})
+    folder, file = Path(output), part.file(name)
+    path = folder / f"{file}_results.json"
+    source = name, data_dir, folder / "networks", part.network, device, pilot
+    bench, train_seed = open_network(*source)
+    start, _ = bench.evaluate(bench.theta, bench.beta)
+    if not pilot and not reaches_target(name, part.network, bench, start):
+        print(f"{file}: SKIPPED. Network {train_seed} has {100 * start[1] / bench.n_val:.1f} % of the validation clips right, "
+              f"below the target of {100 * TARGET[name]:.0f} %", flush=True)
         return
-
-    key, meta = protocol(bench, cfg, methods)
-    folder = Path(output)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{bench.name}_results.json"
-    fixed_input = {}
-    if bench.name == "nmnist":
-        for tag, (x, y) in (("val", bench.val), ("test", bench.test)):
-            fixed_input[tag] = int(torch.count_nonzero(x)) * 64 / len(y)
+    meta = describe(bench, train_seed, recipe_of(name, part.network), cfg, pilot, part.methods)
+    key = fingerprint(meta)
     if path.exists():
-        state, done = _resume(path, key, methods, n_seeds)
+        state, done = _resume(path, meta, bench, cfg)
     else:
         test, _ = bench.evaluate(bench.theta, bench.beta, test=True)
-        state = dict(protocol_id=key, manifest=meta, checkpoint=_metrics(bench, cfg, ck, test, fixed_input), rows=[])
-        done = set()
-        _save(path, state)
-    print(f"{bench.name}: {key[:12]} · {len(done)} completed runs · {path}")
-    for seed in range(seed_limit or n_seeds):
-        for method in methods:
-            if (method, seed) in done:
-                continue
-            start = time.perf_counter()
-            res, ledger = run_arm(method, seed, bench, cfg)
-            elapsed = time.perf_counter() - start
-            if digest_tensors(bench.model.state_dict().values()) != meta["weights"]:
-                raise RuntimeError("Frozen parameters or buffers changed")
-            th, be = decode(res.z, bench.theta, bench.beta, cfg)
-            val = res.spikes, res.correct, res.sop, res.layer_rates
-            test, _ = bench.evaluate(th, be, test=True)  # only the locked return
-            row = _metrics(bench, cfg, val, test, fixed_input)
-            trace = f"traces/{bench.name}/{method}_{seed:02d}.json.gz"
-            row.update(method=method, seed=seed, protocol_id=key, theta=th.tolist(), beta=be.tolist(),
-                       trace=trace, elapsed_seconds=elapsed, forward_units=ledger.units,
-                       curve_forward_units=[r["forward_units"] for r in ledger.records],
-                       backward_passes=sum(r.get("backward_passes", 0) for r in ledger.records),
-                       fit_updates=sum(r["status"] == "FIT" for r in ledger.records))
-            for field in ("n_evals", "n_rejected", "feasible", "acc_floor_held", "hom_held", "sop_budget_held",
-                          "b_sop", "eps_final", "pareto_front", "feasible_pareto_front", "curve_sop"):
-                row[field] = getattr(res, field)
-            floor = floor_correct_count(ck[1], bench.n_val, cfg.delta)
-            eps0 = max(0.05, sop_excess(ck[2], res.b_sop))
-            for record in ledger.records:
-                if method in ("afdc", "theta_only", "deb_no_pair", "afdc_jde", "afdc_woa"):
-                    generation = (record["slot"] - 1) // cfg.n_agents
-                    record["generation"] = generation
-                    record["epsilon"] = epsilon_schedule(generation, cfg.n_generations, eps0, cfg.eps_decay)
-                elif method in ("pso", "bo", "sg_threshold") and record["status"] != "FIT":
-                    record["epsilon"] = res.eps_final
-                if record["status"] == "SCORED":
-                    excess = sop_excess(record["sop"], res.b_sop)
-                    record["final_feasible"] = record["correct"] >= floor and excess <= res.eps_final + 1e-12
-            audit_path = folder / trace
-            audit_path.parent.mkdir(parents=True, exist_ok=True)
-            with gzip.open(audit_path, "wt") as out:
-                json.dump(dict(protocol_id=key, method=method, seed=seed, records=ledger.records), out, allow_nan=False)
-            row["trace_sha256"] = hashlib.sha256(audit_path.read_bytes()).hexdigest()
-            state["rows"].append(row)
-            _save(path, state)
-            print(f"{method} {seed}: {res.n_rejected} rejected; {ledger.units} units; feasible={res.feasible}")
-    if len(state["rows"]) == n_seeds * len(methods):
-        summarize_benchmark(bench.name, state["checkpoint"], state["rows"])
+        network = dict(train_seed=train_seed, theta=bench.theta.tolist(), beta=bench.beta.tolist(),
+                       **_metrics(bench, cfg, start, test))
+        state, done = dict(protocol_id=key, manifest=meta, planned_seeds=planned, network=network, rows=[]), set()
+    state["planned_seeds"] = max(state["planned_seeds"], seeds or 0)
+    _save(path, state)
+    jobs = [(method, seed, cfg, key, meta["weights"], folder, file) for seed in range(seeds or planned)
+            for method in part.methods if (method, seed) not in done and not (seed and method in DETERMINISTIC)
+            and not (rivals and method not in RIVALS)]
+    jobs.sort(key=lambda job: job[0] not in RIVALS)  # their results stay valid if AFDC changes later, so they come first
+    workers = workers or searches_at_once(bench)
+    print(f"{file}: {part.title} · {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
+
+    clock = time.perf_counter()
+    if workers == 1:
+        finished = (search(bench, *job) for job in jobs)
     else:
-        print("Partial cohort; no significance tests until all paired seeds are complete.")
+        bench = None  # give its GPU memory to the workers
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        finished = side_by_side(jobs, workers, source) if jobs else ()
+    for count, row in enumerate(finished, 1):
+        state["rows"].append(dict(row, side_by_side=workers, code=meta["code"]))
+        state["rows"].sort(key=lambda r: (r["seed"], part.methods.index(r["method"])))
+        _save(path, state)
+        hours = (time.perf_counter() - clock) / 3600
+        print(f"{count}/{len(jobs)} seed {row['seed']} {row['method']}: {row['curve_saving'][-1]:.1f} % saved on validation, "
+              f"{row['n_rejected']} rejected, {row['elapsed_seconds']:.0f} s · about {hours * (len(jobs) - count) / count:.1f} h left",
+              flush=True)
+    if pilot and jobs:
+        longer = AFDCConfig().n_generations / cfg.n_generations
+        searches = sum(1 if method in DETERMINISTIC else part.seeds for method in part.methods)
+        print(f"In the study, {file} will take roughly {hours / len(jobs) * longer * searches:.1f} hours if nothing of it is "
+              "finished, training not included.")
+    if pilot and not part.label:
+        check_pilot(source, folder, cfg, state, workers)
+
+
+def run_suite(name, data_dir, output, device, *, networks=NETWORKS, pilot=False, rivals=False, **options):
+    for part in parts(name):
+        if part.network not in networks or (pilot and part.network > 2) or (rivals and not set(part.methods) & set(RIVALS)):
+            continue  # network 3 is trained like network 2, so the pilot leaves it out
+        run_part(part, name, data_dir, output, device, pilot=pilot, rivals=rivals, **options)
+    print_report(name, load_states(name, Path(output)))
+
+
+def check_pilot(source, folder, cfg, state, workers):
+    """Does a search give the same result alone and side by side, and what does company gain?"""
+    bench, _ = open_network(*source)
+    rows = {(r["method"], r["seed"]): r for r in state["rows"]}
+    repeats, alone, together = {}, 0.0, 0.0
+    for method in ("afdc", "pso", "bo", "sg_threshold", "cma_es"):
+        clock = time.perf_counter()
+        _, ledger = run_arm(method, 0, bench, cfg)
+        alone += time.perf_counter() - clock
+        together += rows[method, 0]["elapsed_seconds"]
+        with gzip.open(folder / rows[method, 0]["trace"], "rt") as saved:
+            repeats[method] = json.load(saved)["records"] == json.loads(json.dumps(ledger.records))
+    print("\nRepeated alone with the same seed: "
+          + ", ".join(f"{method} {'identical' if same else 'DIFFERENT'}" for method, same in repeats.items()))
+    if workers > 1:
+        print(f"{workers} searches at once get {workers * alone / together:.1f} times as much done as one at a time.")
+
+
+def train(name, data_dir, output, device, networks):
+    """Train the networks that are missing and check them. No search and no test clips."""
+    for network in networks:
+        bench, seed = open_network(name, data_dir, Path(output) / "networks", network, device)
+        start, _ = bench.evaluate(bench.theta, bench.beta)
+        if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
+            raise ValueError("Cached and uncached metrics disagree")
+        verdict = "" if reaches_target(name, network, bench, start) else \
+            f" · BELOW THE TARGET of {100 * TARGET[name]:.0f} %, no search will run on it"
+        print(f"{name}: network {network} (training seed {seed}) ready, {100 * start[1] / bench.n_val:.1f} % of {bench.n_val} "
+              f"validation clips right, firing rates {[round(r, 3) for r in start[3]]}{verdict}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=DATASETS)
     parser.add_argument("--data-dir", type=Path)
-    parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("results/benchmark"))
-    parser.add_argument("--seed-limit", type=int, help="Run seeds [0, limit); resume later without this flag")
-    parser.add_argument("--hybrids", action="store_true", help="Include jDE and WOA from the start")
-    parser.add_argument("--verify", action="store_true", help="Check the checkpoint only; no optimizer or test run")
-    parser.add_argument("--train-fashion", action="store_true", help="Download Fashion data and train only if missing")
+    parser.add_argument("--output", type=Path, default=Path("results/study"))
+    parser.add_argument("--seeds", type=int, help=f"Searches per method; more can be added later. Planned (0): {SEEDS}, 10 in the smaller parts")
+    parser.add_argument("--workers", type=int, help="Searches at once. 0: what the processor and the GPU allow")
+    parser.add_argument("--networks", type=int, nargs="+", choices=NETWORKS, default=NETWORKS,
+                        help="Only these networks, so that several machines can share a dataset")
+    parser.add_argument("--train", action="store_true", help="Only train and check the networks; no search, no test clips")
+    parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on other networks")
+    parser.add_argument("--rivals", action="store_true", help="Only the standard methods; AFDC and its variants can follow later")
     args = parser.parse_args()
-    torch.manual_seed(2026)
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.allow_tf32 = False
-    torch.backends.cuda.matmul.allow_tf32 = False
+    if args.pilot and args.rivals:
+        parser.error("The pilot tests all methods")
+    if args.pilot and args.dataset == "fmnist":
+        parser.error("Fashion-MNIST stays unseen until the study")
+    make_repeatable()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if args.dataset == "fmnist":
-        bench = load_fashion(args.data_dir or Path("data/fmnist"), args.checkpoint or Path("models/fashion_snn.pt"),
-                             device, train=args.train_fashion)
+    data_dir = args.data_dir or Path("data/fmnist" if args.dataset == "fmnist" else "data/processed")
+    if args.train:
+        train(args.dataset, data_dir, args.output, device, args.networks)
     else:
-        default = "checkpoints/nmnist.npz" if args.dataset == "nmnist" else "models/conv_dvs.pt"
-        bench = load_event(args.dataset, args.data_dir or Path("data/processed"), args.checkpoint or default, device)
-    run_suite(bench, args.output, hybrids=args.hybrids, seed_limit=args.seed_limit, verify=args.verify)
+        run_suite(args.dataset, data_dir, args.output, device, networks=args.networks, seeds=args.seeds,
+                  workers=args.workers, pilot=args.pilot, rivals=args.rivals)
 
 
 if __name__ == "__main__":
