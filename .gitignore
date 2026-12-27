@@ -13,4 +13,7 @@ results/pilot/
 figures/pilot/
 results/study/traces/
 
+# Tables and figures written by src/make_tables.py
+output/
+
 .DS_Store

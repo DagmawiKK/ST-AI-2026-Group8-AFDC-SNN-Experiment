@@ -1,8 +1,8 @@
 """Writes every results table and figure of the paper, for the IEEE and the Springer version, from the saved results.
 
-    python3 paper/make_tables.py [RESULTS_FOLDER]
+    python3 src/make_tables.py [RESULTS_FOLDER]
 
-Nothing in tables/ or figures/ is typed by hand, except the drawing of the pipeline (ieee/figures/pipeline.tex).
+They go to output/ieee/ and output/springer/, with the same names as in the Overleaf packages in docs/.
 """
 
 import sys
@@ -10,11 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-from study_plan import DATASETS, NETWORKS, parts  # noqa: E402
-from statsutil import holm, wilcoxon_signed_rank  # noqa: E402
-from study_report import collect, compare, fitness, goals, load_states  # noqa: E402
+from statsutil import holm, wilcoxon_signed_rank
+from study_plan import DATASETS, NETWORKS, parts
+from study_report import collect, compare, fitness, goals, load_states
+
+ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "output"
 
 RIVALS = ("standard_de", "pso", "bo", "cma_es")
 OTHERS = ("nsga2", "one_factor", "threshold_balancing", "sg_threshold")
@@ -52,7 +53,7 @@ def median(values, limit=620):
 
 def write(name, lines):
     for version in VERSIONS:
-        (HERE / version / "tables" / f"{name}.tex").write_text("\n".join(lines) + "\n")
+        (OUTPUT / version / "tables" / f"{name}.tex").write_text("\n".join(lines) + "\n")
 
 
 def block(title, columns):
@@ -285,7 +286,7 @@ def figures(networks, states, version):
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
-    folder, (width, heights, label_place, font) = HERE / version / "figures", VERSIONS[version]
+    folder, (width, heights, label_place, font) = OUTPUT / version / "figures", VERSIONS[version]
     plt.rcdefaults()
     plt.rcParams.update({**font, "font.size": 8, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#bbbbbb",
                          "axes.grid": True, "grid.color": "#ececec", "axes.axisbelow": True, "axes.titlesize": 9,
@@ -349,7 +350,10 @@ def figures(networks, states, version):
 
 
 if __name__ == "__main__":
-    networks, states = load(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "results" / "study")
+    networks, states = load(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "results" / "study")
+    for version in VERSIONS:
+        for kind in ("tables", "figures"):
+            (OUTPUT / version / kind).mkdir(parents=True, exist_ok=True)
     for make in (datasets, tries, early, appendix, by_network, unseen, fitness_table, ablation, rates, seconds):
         make(networks)
     limits(states)
