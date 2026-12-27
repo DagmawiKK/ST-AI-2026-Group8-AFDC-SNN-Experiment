@@ -68,23 +68,25 @@ The results files are named `<dataset>_<part>_results.json`: no part for the mai
 
 ## Reproduce
 
-The tables and figures from the saved results, and the unit tests (Python 3.10 or newer):
+Use the saved results in `results/study/` to regenerate the tables and figures without retraining or repeating the searches (Python 3.10 or newer). The last command runs the unit tests.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-python3 src/study_report.py       # report and figures of the study
+python3 src/study_report.py       # prints the report to stdout and saves figures in figures/study/
 python3 src/make_tables.py        # tables and figures of the paper
 python3 -m unittest discover -s tests
 ```
 
 To compile the paper, upload an Overleaf package from `docs/` to Overleaf; the template files are inside.
 
-The whole study from the official data. Move `results/study/` to another place first, because finished searches are only continued together with their logs:
+**DVS128 Gesture, network 2:** We trained the [published checkpoint](results/study/networks/dvs128_950.pt) separately with [`src/train_dvs128_network2.py`](src/train_dvs128_network2.py) using seed 950 and 400 epochs. The standard runner starts with seed 1201 and uses a 200-epoch schedule. It does not automatically select this checkpoint. To reproduce the paper's tables, use the [saved search results](results/study/dvs128_net2_results.json).
+
+To run the default benchmark from the official data, choose one command below. Before starting a fresh study, move `results/study/` to a safe location. Resuming completed searches requires their evaluation logs, which are not included in the repository.
 
 ```bash
-bash run_server.sh pilot                    # a short test of everything
+bash run_server.sh pilot                    # skips Fashion-MNIST training and searches
 nohup bash run_server.sh > run.log 2>&1 &   # download, build, train, search, report
 bash run_server.sh dvs128                   # one dataset only
 ```
