@@ -112,7 +112,6 @@ All stochastic methods share one frozen checkpoint, fixed stratified splits, and
 - `src/feasibility_step.py` — Local least-squares fit used by foresight, and an earlier mutation step that is no longer part of the benchmark
 - `src/snn_eval.py` — SNN models, fixed data splits, exact pre-scoring batch-wise firing-rate screen, and SOP counters
 - `src/train_networks.py` — The networks of each dataset, trained with fixed recipes
-- `src/try_recipes.py` — Comparison of training recipes for DVS128 on validation people
 - `src/study_plan.py` — What the study consists of: datasets, methods, networks, limits, numbers of searches
 - `src/rivals.py` — CMA-ES, NSGA-II, one factor for all thresholds, and threshold balancing
 - `src/run_benchmark.py` — Resumable benchmark runner: searches side by side, data/code protocol hashing and surrogate-gradient threshold comparator
