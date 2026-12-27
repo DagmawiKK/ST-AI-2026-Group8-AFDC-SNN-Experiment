@@ -39,20 +39,13 @@ bash run_server.sh rivals                   # everything except AFDC and its var
 
 Searches do not depend on each other, so several run at once, each in its own process with one processor core: up to 8 on N-MNIST and SHD, 3 on DVS128 and 4 on Fashion-MNIST, fewer if the processor or the GPU memory does not allow it. `WORKERS=2` sets the number by hand. The results do not depend on it.
 
-Finished searches are never repeated. Methods, networks and limits that were added to the plan later join the results in `results/study/`, after a check that the code still gives exactly the saved numbers. Networks 2 and 3 are only searched if they reach 90 % on validation (no such target on SHD). SHD needs `h5py`.
+Finished searches are never repeated. Methods, networks and limits that were added to the plan later join the results in `results/study/`, after a check that the code still gives exactly the saved numbers. Networks 2 and 3 of N-MNIST and Fashion-MNIST are only searched if they reach 90 % on validation. SHD needs `h5py`.
 
 The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST, SHD and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats five searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long each part of the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
 
-Several machines can share the work, because every network has its own result files. For example, the server takes everything except networks 2 and 3 of DVS128, and [`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb) runs those two on Kaggle:
+Several machines can share the work, because every network has its own result files. `NETWORKS="2 3" bash run_server.sh dvs128` runs only these networks. A network stays on the GPU type it started on.
 
-```bash
-bash run_server.sh nmnist shd fmnist
-NETWORKS=1 bash run_server.sh dvs128
-tar -xzf dvs128_networks.tar.gz -C results/study   # afterwards: the packed results from Kaggle
-python3 src/study_report.py                        # tables and figures of everything
-```
-
-A network stays on the GPU type it started on.
+[`notebooks/benchmark.ipynb`](notebooks/benchmark.ipynb) is the comparison of training recipes for DVS128 on Kaggle, with the code of that time.
 
 To use a Python that already has PyTorch, put `PYTHON=python3` before `bash`. The study needs the same one from start to end.
 

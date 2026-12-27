@@ -84,4 +84,21 @@ Written on 27 December 2026, after the results of N-MNIST, DVS128 and Fashion-MN
 - **Order.** Standard methods run before AFDC and its variants. If AFDC changes later, only its own searches have to be repeated, and the changed version gets a new name.
 - **SHD.** Speakers 6, 7 and 8 form the validation set (2,006 clips); speakers 4 and 5, who appear only in the official test file, the test set (1,840 clips). SOP budget 0.80. SHD was used while AFDC was developed, so it is not an unseen dataset for AFDC. On practice networks every method lost several points on new speakers although the validation floor held, and the same is expected here.
 
+### DVS128 networks 2 and 3, second recipe
+
+Written on 27 December 2026, before the two networks below were trained. The first recipe above gave 82.4 % (training seed 1201) and 84.7 % (1202) on validation, below the target of 90 %, so no search ran on them. Five recipes were then compared on one network each, training seed 950, with validation clips only: no search and no test clips. A sixth, longer and with wider first layers, had not finished when the choice was made and is not used.
+
+| Change to the first recipe | Validation accuracy |
+|---|---|
+| Clips also played backwards | 80.6 % |
+| Every clip with its own zoom (up to 20 %), turn (up to 10 degrees) and shift | 84.7 % |
+| Both | 80.1 % |
+| Both, wider first layers | 82.4 % |
+| **Both, 400 instead of 200 epochs** | **90.7 %** |
+
+- **Networks.** Networks 2 and 3 of DVS128 are trained anew with the last recipe and the training seeds 1211 and 1212. The network of the comparison is not searched.
+- **No target.** Both are searched and reported whatever accuracy they reach. This replaces the target of 90 % for DVS128 only.
+- **Machine.** They run on the same server as the rest (RTX 3090).
+- Everything else stays as planned: AFDC and the standard methods except surrogate-gradient thresholds, 10 searches each.
+
 Still open: the gap between validation and unseen clips. It is measured in every part, and nothing is done about it yet.

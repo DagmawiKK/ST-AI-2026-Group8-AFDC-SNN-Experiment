@@ -327,7 +327,7 @@ def search(bench, method, seed, cfg, key, weights, folder, file):
 def open_network(name, data_dir, folder, network, device, pilot=False):
     recipe = recipe_of(name, network)
     splits = load_splits(name, data_dir, recipe.get("model", {}).get("steps", STEPS))
-    first_seed = PILOT["train_seed"] if pilot else TRAIN_SEED
+    first_seed = PILOT["train_seed"] if pilot else recipe.get("first_seed", TRAIN_SEED)
     return get_benchmark(name, splits, first_seed + network - 1, folder, device, recipe)
 
 
