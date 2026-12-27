@@ -14,8 +14,6 @@
 | References | full names | IEEE style: abbreviated names, place, month, DOI |
 | Funding, competing interests | in the declarations | not part of this layout |
 
-`AFDC_Full_Paper_IEEEAccess.pdf` has the same text in the IEEE Access journal template (16 pages), for a submission there. It still needs biographies.
-
 ## Changes since the last version
 
 ### References checked against the official records (27 December 2026)
@@ -59,7 +57,7 @@ No result changed. Decisions of the authors: DVS128 Gesture is described with it
 
 ### Full names, order, e-mail addresses, corresponding author (27 December 2026)
 
-Order as given by the authors: Abel Tesfa Awel, Eyasu Getaneh Ayele, Dagmawi Kassa Kebede, Tsedeke Techane Molla, Feven Issayas Mulugeta, Abenezer Solomon Tibebe, Beakal Gizachew Assefa. Every author has an e-mail address. Corresponding author: Beakal Gizachew Assefa. The page header of the IEEE Access version reads "Awel et al.".
+Order as given by the authors: Abel Tesfa Awel, Eyasu Getaneh Ayele, Dagmawi Kassa Kebede, Tsedeke Techane Molla, Feven Issayas Mulugeta, Abenezer Solomon Tibebe, Beakal Gizachew Assefa. Every author has an e-mail address. Corresponding author: Beakal Gizachew Assefa.
 
 ### Springer version brought in line with the IEEE version (27 December 2026)
 
