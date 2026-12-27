@@ -2,7 +2,7 @@
 
 ## IEEE version: what differs from the Springer version
 
-`AFDC_Paper_IEEE.pdf` has the same text, numbers, captions and 41 references as the Springer version (`AFDC_Full_Paper_SpringerNature.pdf`). A word-by-word comparison finds only the points below. The changes of the text since the last version on this branch follow below.
+`AFDC_Paper_IEEE.pdf` has the same text, numbers, captions and 41 references as the Springer version (`AFDC_Paper_Springer.pdf`). A word-by-word comparison finds only the points below. The changes of the text since the last version on this branch follow below.
 
 | Place | Springer version | IEEE version |
 |---|---|---|
@@ -62,3 +62,19 @@ Order as given by the authors: Abel Tesfa Awel, Eyasu Getaneh Ayele, Dagmawi Kas
 ### Springer version brought in line with the IEEE version (27 December 2026)
 
 Presentation only. The contributions are numbered; the bold paragraph titles are now numbered headings, so III-B in the IEEE version is 3.2 here; SHD, CMA-ES and NSGA-II are written out at first use. Bold table heads stay in the IEEE version only, because they make the narrower Springer tables too wide.
+
+### No comments in the sources (27 December 2026)
+
+All `%` comments were removed from the tex and bib files of all versions, and from the table files that `make_tables.py` writes. The text of the papers is unchanged.
+
+### Unused packages (27 December 2026)
+
+Packages that the paper never uses were removed: multirow, amsthm, mathrsfs, mathtools, textcomp, manyfoot, algorithmicx and listings from the Springer version, multirow, mathtools and textcomp from the IEEE version. Every page looks the same as before.
+
+### One IEEE version (27 December 2026)
+
+The version in the IEEE Access journal template had the same text and was deleted. `docs/AFDC_Paper_IEEE.pdf` is the IEEE version.
+
+### Spelling (27 December 2026)
+
+American spelling throughout: neighboring, labeled (twice), favors.
