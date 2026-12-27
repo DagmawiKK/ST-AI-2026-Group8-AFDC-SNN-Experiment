@@ -4,7 +4,6 @@ Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\var
 
 - **Full Paper (IEEE Access):** [`docs/AFDC_Full_Paper_IEEEAccess.pdf`](docs/AFDC_Full_Paper_IEEEAccess.pdf), [Overleaf bundle](docs/AFDC_Full_Paper_IEEEAccess_Overleaf.zip)
 - **Full Paper (Springer Nature), same text:** [`docs/AFDC_Full_Paper_SpringerNature.pdf`](docs/AFDC_Full_Paper_SpringerNature.pdf), [Overleaf bundle](docs/AFDC_Full_Paper_SpringerNature_Overleaf.zip)
-- **Differences between the two versions:** [`docs/CHANGES.md`](docs/CHANGES.md)
 
 ## Foresight
 
