@@ -19,7 +19,7 @@ Only the child with the largest *forecast saving × probability to hold the accu
 
 ## Results
 
-1,675 searches with at most 620 evaluations each, on ten trained networks and one RTX 3090. The table gives the median number of evaluations until a search first comes within one point of PSO's final saving, and what the setting returned by AFDC does on test data. Bold: fewest evaluations.
+1,737 searches with at most 620 evaluations each, on eleven trained networks. Network 2 of DVS128 Gesture was searched on a Tesla T4, all others on an RTX 3090. The table gives the median number of evaluations until a search first comes within one point of PSO's final saving, and what the setting returned by AFDC does on test data. Bold: fewest evaluations.
 
 | Dataset | Network | AFDC | DE | PSO | BO | CMA-ES | SOPs saved by AFDC (%) | Accuracy lost by AFDC (points) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -30,13 +30,14 @@ Only the child with the largest *forecast saving × probability to hold the accu
 | SHD | 2 | **50** | 534 | 286 | 362 | 393 | 14.1 | 1.51 |
 | SHD | 3 | **40** | 470 | 326 | 230 | 334 | 16.3 | -0.07 |
 | DVS128 Gesture | 1 | **78** | 539 | 505 | 179 | 364 | 47.1 | 6.09 |
+| DVS128 Gesture | 2 | **108** | >620 | 383 | 232 | 377 | 37.3 | 8.06 |
 | Fashion-MNIST | 1 | **151** | >620 | 376 | 612 | 267 | 28.2 | 2.74 |
 | Fashion-MNIST | 2 | **114** | >620 | 337 | >620 | 360 | 28.3 | 3.77 |
 | Fashion-MNIST | 3 | **144** | >620 | 402 | >620 | 456 | 25.3 | 2.97 |
 
-- AFDC has the lowest median on all ten networks, significantly lower than all four rivals on seven of them.
-- The accuracy floor of one point holds on validation data. On test data the mean loss is above one point on six of the ten networks for AFDC and on five for each of the four rivals; AFDC loses 0.6 to 0.8 points more than they do on average. A calibrated network should be checked on separate data before use.
-- Savings are internal SOPs. With the input layer counted, AFDC saves 1 to 3% on N-MNIST, 8 to 12% on SHD, 42% on DVS128 Gesture and 19 to 23% on Fashion-MNIST.
+- AFDC has the lowest median on all eleven networks, significantly lower than all four rivals on seven of them.
+- The accuracy floor of one point holds on validation data. On test data the mean loss is above one point on seven of the eleven networks for AFDC and on six for each of the four rivals; AFDC loses 0.8 to 1.1 points more than they do on average. A calibrated network should be checked on separate data before use.
+- Savings are internal SOPs. With the input layer counted, AFDC saves 1 to 3% on N-MNIST, 8 to 12% on SHD, 35 and 42% on DVS128 Gesture and 19 to 23% on Fashion-MNIST.
 
 All methods, ablations and tests are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
 
@@ -53,6 +54,7 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 | `src/snn_eval.py`, `src/torch_conv.py`, `src/lif.py` | Network models, firing-rate screen, spike and SOP counters |
 | `src/data.py` | Fixed fit, validation and test splits from the official files |
 | `src/train_networks.py` | Training of the frozen networks |
+| `src/train_dvs128_network2.py` | Training of network 2 of DVS128 Gesture, which has a recipe of its own |
 | `src/study_plan.py` | Datasets, methods, networks, limits and numbers of searches |
 | `src/run_benchmark.py` | Runs the searches side by side and records settings, data, network and code of each |
 | `src/study_report.py`, `src/statsutil.py` | Tables, paired tests and figures |
@@ -93,5 +95,5 @@ It needs `curl`, about 25 GB of disk space and, for DVS128 Gesture and Fashion-M
 |---|---|---|---|
 | [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 frames of 30 ms, 17 x 17 x 2 |
 | [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels |
-| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture.tar.gz` | 960 / 216 / 288, different people | 10 equal bins, 64 x 64 x 2 |
+| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture.tar.gz` | 960 / 216 / 288, different people | 10 equal bins (16 for network 2), 64 x 64 x 2 |
 | Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
