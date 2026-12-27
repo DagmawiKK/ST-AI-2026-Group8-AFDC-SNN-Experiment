@@ -10,7 +10,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from snn_eval import NMNIST, digest_tensors, make_benchmark
-from train_networks import RECIPES, STRONGER, _augment, get_benchmark, restore, train_network
+from train_networks import RECIPES, STRONGER, _augment, _move, get_benchmark, restore, train_network
 
 CPU = torch.device("cpu")
 SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "shd": ((16, 140), 20), "dvs128": ((10, 8192), 11)}
@@ -51,6 +51,20 @@ class TestTrainNetworks(unittest.TestCase):
             self.assertEqual(clip.nonzero().tolist(), [[3, 30, 53 if label == 6 else 10, 1]])
         x, y = _augment("dvs128", clips.reshape(64, 16, 8192), torch.full((64,), 0), dict(shift=6))
         self.assertEqual((float(x.sum()), set(y.tolist())), (64.0, {0}))  # shifted, nothing lost, clapping stays clapping
+
+    def test_a_reversed_recording_changes_direction_and_polarity_but_not_the_arm(self):
+        clips = torch.zeros(64, 16, 64, 64, 2)
+        clips[:, 3, 30, 32, 1] = 1.0
+        x, y = _augment("dvs128", clips.reshape(64, 16, 8192), torch.full((64,), 3), dict(shift=0, reverse=True))
+        places = {(int(label), *clip.nonzero()[0].tolist()) for clip, label in zip(x.reshape(clips.shape), y)}
+        self.assertEqual(places, {(3, 3, 30, 32, 1), (6, 3, 30, 31, 1), (4, 12, 30, 32, 0), (5, 12, 30, 31, 0)})
+
+    def test_zoom_turn_and_shift_keep_the_clip_when_they_are_zero_and_move_it_otherwise(self):
+        images = torch.rand(4, 6, 64, 64)
+        self.assertTrue(torch.equal(_move(images, dict(zoom=0.0, turn=0.0, shift=0)), images))
+        moved = _move(images, dict(zoom=0.2, turn=10, shift=6))
+        self.assertEqual(moved.shape, images.shape)
+        self.assertFalse(any(torch.equal(a, b) for a, b in zip(moved, images)))
 
     def test_a_network_outside_the_firing_band_is_replaced_and_a_good_one_is_reused(self):
         splits = random_splits("nmnist")

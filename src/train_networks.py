@@ -7,6 +7,7 @@ knows about a network is what it measures itself.
 
 from __future__ import annotations
 
+import math
 import time
 
 import numpy as np
@@ -31,6 +32,7 @@ STRONGER = {
 }
 TARGET = {"nmnist": 0.90, "dvs128": 0.90, "fmnist": 0.90}  # least validation accuracy of networks 2 and 3; none for SHD
 MIRRORED = {"fmnist": list(range(10)), "dvs128": [0, 2, 1, 6, 5, 4, 3, 7, 8, 9, 10]}  # left and right arm change places
+REVERSED = [0, 1, 2, 4, 3, 6, 5, 7, 8, 9, 10]  # DVS128 played backwards: clockwise circles become counter-clockwise
 TRAIN_SEED = 1200  # the study's networks (1200, 1201, 1202); no search ever ran on them before
 MAX_REPLACEMENTS = 5
 
@@ -50,9 +52,27 @@ def _augment(name, x, y, recipe):
     mirror = torch.rand(len(x), device="cpu") < 0.5
     y = torch.where(mirror, torch.tensor(MIRRORED[name])[y], y)
     images = torch.where(mirror.to(x.device).reshape(-1, *[1] * (images.ndim - 1)), images.flip(-1), images)
-    right, down = torch.randint(-recipe["shift"], recipe["shift"] + 1, (2,)).tolist()
-    images = F.pad(images, (right, -right, down, -down))
+    if recipe.get("reverse"):  # backwards in time, brighter becomes darker: the two polarities change places
+        back = torch.rand(len(x), device="cpu") < 0.5
+        y = torch.where(back, torch.tensor(REVERSED)[y], y)
+        images = torch.where(back.to(x.device).reshape(-1, 1, 1, 1, 1), images.flip(1, 2), images)
+    if "zoom" in recipe:  # people differ in size, posture and place: every clip gets its own zoom, turn and shift
+        images = _move(images.flatten(1, 2), recipe).reshape(images.shape)
+    else:
+        right, down = torch.randint(-recipe["shift"], recipe["shift"] + 1, (2,)).tolist()
+        images = F.pad(images, (right, -right, down, -down))
     return (images.movedim(2, -1) if name == "dvs128" else images).reshape(x.shape), y
+
+
+def _move(images, recipe):
+    """Zoom by up to recipe["zoom"], turn by up to recipe["turn"] degrees, shift by up to recipe["shift"] pixels."""
+    turn, zoom, right, down = 2 * torch.rand(4, len(images), device="cpu") - 1
+    turn, zoom = turn * recipe["turn"] * math.pi / 180, 1 + zoom * recipe["zoom"]
+    pixel = 2 / images.shape[-1]  # the sampling grid runs from -1 to 1
+    rows = (torch.stack([zoom * turn.cos(), -zoom * turn.sin(), right * recipe["shift"] * pixel], dim=1),
+            torch.stack([zoom * turn.sin(), zoom * turn.cos(), down * recipe["shift"] * pixel], dim=1))
+    grid = F.affine_grid(torch.stack(rows, dim=1).to(images.device), images.shape, align_corners=False)
+    return F.grid_sample(images, grid, mode="nearest", align_corners=False)
 
 
 def train_network(name, fit, seed, device, recipe):
