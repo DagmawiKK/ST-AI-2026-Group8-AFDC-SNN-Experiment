@@ -86,7 +86,7 @@ Written on 27 December 2026, after the results of N-MNIST, DVS128 and Fashion-MN
 
 ### DVS128 networks 2 and 3, second recipe
 
-Written on 27 December 2026, before the two networks below were trained. The first recipe above gave 82.4 % (training seed 1201) and 84.7 % (1202) on validation, below the target of 90 %, so no search ran on them. Five recipes were then compared on one network each, training seed 950, with validation clips only: no search and no test clips. A sixth, longer and with wider first layers, had not finished when the choice was made and is not used.
+Written on 27 December 2026, before the two networks below were trained. The first recipe above gave 82.4 % (training seed 1201) and 84.7 % (1202) on validation, below the target of 90 %, so no search ran on them. Five recipes were then compared on one network each, training seed 950, with validation clips only: no search and no test clips.
 
 | Change to the first recipe | Validation accuracy |
 |---|---|
@@ -96,7 +96,10 @@ Written on 27 December 2026, before the two networks below were trained. The fir
 | Both, wider first layers | 82.4 % |
 | **Both, 400 instead of 200 epochs** | **90.7 %** |
 
-- **Networks.** Networks 2 and 3 of DVS128 are trained anew with the last recipe and the training seeds 1211 and 1212. The network of the comparison is not searched.
+A sixth recipe, with 400 epochs and wider first layers, finished after this choice was made: 91.7 %, two more of the 216 clips right, in 151 instead of 82 minutes of training. The choice was not changed.
+
+- **Networks.** Networks 2 and 3 of DVS128 are trained anew with the recipe in bold and the training seeds 1211 and 1212. They, and not the networks of the comparison, count among the three networks per dataset.
+- **The two networks with 400 epochs.** Added before any search on them: both networks of the comparison that passed 90 % (training seed 950) are searched as well, on Kaggle (T4), with the same methods and 10 searches each. They were seen before they were chosen, so they are reported separately, whatever the results are.
 - **No target.** Both are searched and reported whatever accuracy they reach. This replaces the target of 90 % for DVS128 only.
 - **Machine.** They run on the same server as the rest (RTX 3090).
 - Everything else stays as planned: AFDC and the standard methods except surrogate-gradient thresholds, 10 searches each.
