@@ -75,12 +75,12 @@ def load(folder):
 def datasets(networks):
     lines = []
     for (name, k), (state, _, _) in networks.items():
-        n, size = state["network"], int(SIZES[name].split(" / ")[1].replace(",", ""))
+        n, size = state["network"], 2 * int(SIZES[name].split(" / ")[1].replace(",", ""))  # and as many training examples
         correct = round(n["val_acc"] * size)
         start = n["val_sop_per_sample"]
         lines.append(" & ".join([
             DATASETS[name].replace("DVS128 Gesture", "DVS128") if k == 1 else "", str(k), str(n["train_seed"]),
-            SIZES[name] if k == 1 else "", f"{100 * n['val_acc']:.1f}", f"{100 * n['test_acc']:.1f}",
+            SIZES[name] if k == 1 else "", f"{100 * n['validation_acc']:.1f}", f"{100 * n['test_acc']:.1f}",
             f"{correct:,}", f"{int(np.ceil(round(correct - 0.01 * size, 6))):,}", f"{start:,.0f}"]) + r" \\")
         if name != "fmnist" and (name, k + 1) not in networks:
             lines.append(r"\addlinespace[2pt]")
@@ -105,7 +105,7 @@ def tries(networks):
 
 
 def early(networks, at=100):
-    """Mean saving on validation after a small budget; no target involved."""
+    """Mean saving on the calibration data after a small budget; no target involved."""
     lines = []
     for (name, k), (state, _, _) in networks.items():
         curve = {m: np.mean([x["curve_saving"] for x in state["rows"] if x["method"] == m], axis=0)
@@ -306,7 +306,7 @@ def figures(networks, states, version):
         ax.set(title=DATASETS[name], xlim=(1, 620), ylim=(0, None))
     for ax in axes[1]:
         ax.set_xlabel("Network evaluations")
-    fig.supylabel("SOPs saved on validation (%), median", fontsize=8)
+    fig.supylabel("SOPs saved on calibration data (%), median", fontsize=8)
     handles = [Line2D([], [], color=c, linestyle=d, linewidth=1.8, label=label[m]) for m, (c, d, _) in looks.items()]
     fig.legend(handles=handles, loc="outside lower center", ncol=5, frameon=False)
     fig.savefig(folder / "evaluations.pdf", metadata={"CreationDate": None})

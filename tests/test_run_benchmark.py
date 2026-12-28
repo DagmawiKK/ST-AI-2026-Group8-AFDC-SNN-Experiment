@@ -42,7 +42,7 @@ def toy():
     x = torch.tensor([.3, .17]).expand(8, 10, 2).clone()
     y = torch.zeros(8, dtype=torch.long)
     return Benchmark("toy", _ToySNN(), np.ones(1), np.array([0.8]), (x, y),
-                     (x[:4], y[:4]), (x[4:], y[4:]), 2, 2)
+                     (x[:4], y[:4]), (x[4:], y[4:]), 2, 2, validation_acc=1.0)
 
 
 def open_toy(name, data_dir, folder, network, device, pilot=False):

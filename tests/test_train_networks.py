@@ -52,6 +52,15 @@ class TestTrainNetworks(unittest.TestCase):
         x, y = _augment("dvs128", clips.reshape(64, 16, 8192), torch.full((64,), 0), dict(shift=6))
         self.assertEqual((float(x.sum()), set(y.tolist())), (64.0, {0}))  # shifted, nothing lost, clapping stays clapping
 
+    def test_gestures_played_backwards_change_direction_time_and_polarity(self):
+        clips = torch.zeros(64, 16, 64, 64, 2)
+        clips[:, 3, 30, 10, 1] = 1.0
+        x, y = _augment("dvs128", clips.reshape(64, 16, 8192), torch.full((64,), 3), dict(shift=0, reverse=True))
+        self.assertEqual(set(y.tolist()), {3, 4, 5, 6})
+        for clip, label in zip(x.reshape(clips.shape), y.tolist()):
+            backwards, mirrored = label in (4, 5), label in (5, 6)
+            self.assertEqual(clip.nonzero().tolist(), [[12 if backwards else 3, 30, 53 if mirrored else 10, int(not backwards)]])
+
     def test_a_network_outside_the_firing_band_is_replaced_and_a_good_one_is_reused(self):
         splits = random_splits("nmnist")
         trained = []
@@ -69,6 +78,9 @@ class TestTrainNetworks(unittest.TestCase):
         self.assertEqual((seed, same), (2200, 2200))
         self.assertEqual(trained, [1200, 2200])
         self.assertEqual(first.evaluate(first.theta, first.beta), again.evaluate(again.theta, again.beta))
+        self.assertEqual(first.n_val, 2 * len(splits[1][1]))  # validation clips and as many training clips
+        start = make_benchmark("nmnist", first.model, splits).evaluate(first.theta, first.beta)[0]
+        self.assertEqual(first.validation_acc, start[1] / len(splits[1][1]))
 
 
 if __name__ == "__main__":

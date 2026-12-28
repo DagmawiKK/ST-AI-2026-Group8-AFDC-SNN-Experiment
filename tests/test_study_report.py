@@ -60,7 +60,8 @@ class TestStudyReport(unittest.TestCase):
         labels = {name: [part.label for part in parts(name)] for name in ("nmnist", "shd", "dvs128", "fmnist")}
         few, all_parts = ["", "net2", "net3", "noband"], ["", "net2", "net3", "floor0.5", "floor2", "budget0.6", "budget0.9", "noband"]
         self.assertEqual(labels, dict(nmnist=all_parts, shd=few, dvs128=few, fmnist=all_parts))
-        self.assertNotIn("sg_threshold", parts("dvs128")[1].methods)
+        for name in labels:  # every method on every network, ten searches each
+            self.assertEqual([(set(p.methods), p.seeds) for p in parts(name) if not p.limits], [(set(ARMS), 10)] * 3)
 
     def test_tries_to_goal_and_direction_of_every_test(self):
         results = collect("dvs128", study())
@@ -122,9 +123,9 @@ class TestStudyReport(unittest.TestCase):
         states = {"": on_nmnist(), "net2": on_nmnist(parts("nmnist")[1].methods), "floor0.5": on_nmnist(four, delta=0.005),
                   "budget0.9": on_nmnist(four[1:], sop_budget_ratio=0.9), "noband": on_nmnist(four[:1], r_min=0.0, r_max=1.0)}
         output = printed("nmnist", states)
-        self.assertIn("| AFDC | 20.0 / 1.00 / 101 | 20.0 / 1.00 / 101 |", output)
+        self.assertIn("| AFDC |" + " 20.0 / 1.00 / 101 |" * 3, output)  # two networks, and all searches together
         self.assertIn("| Accuracy limit 0.5 points | AFDC | 20.0 ± 0.0 | 1.00 ± 0.00 | 10/10 |", output)
-        self.assertIn("| Energy budget 0.9 | AFDC |", output)  # taken from the main comparison
+        self.assertIn("| Energy budget 0.9 | AFDC |", output)  # taken from network 1
         self.assertIn("| Energy budget 0.9 | BO | 20.0 ± 0.0 | 2.00 ± 0.00 | 10/10 | 10.0 ± 0.0 | 1240 | 10/10 |", output)
         self.assertIn("1 of 10 returned answers have a layer outside", output)
 

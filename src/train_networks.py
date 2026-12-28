@@ -7,6 +7,7 @@ knows about a network is what it measures itself.
 
 from __future__ import annotations
 
+import math
 import time
 
 import numpy as np
@@ -14,7 +15,7 @@ import torch
 from torch.nn import functional as F
 
 from lif import adam_train, init_weights
-from snn_eval import MODELS, NMNIST, class_scores, make_benchmark
+from snn_eval import MODELS, NMNIST, calibration_clips, class_scores, make_benchmark
 
 RECIPES = {
     "fmnist": dict(epochs=8, batch=256, lr=1e-3, decay=1e-4),
@@ -23,14 +24,18 @@ RECIPES = {
     "dvs128": dict(epochs=60, batch=8, lr=1e-3, decay=1e-4, clip=1.0),
 }
 # Networks 2 and 3. Clips are shifted by a few pixels and mirrored at random, and firing rates near the edge of the
-# allowed band cost extra. DVS128 also gets 16 time bins, wider deep layers and ten output neurons per class.
+# allowed band cost extra. DVS128 also gets 16 time bins, wider deep layers, ten output neurons per class, and clips that
+# are zoomed (up to 20 %), turned (up to 10 degrees) and played backwards. This recipe was chosen among
+# five by validation accuracy, on a network outside the benchmark (training seed 950); its networks have seeds 1211, 1212.
 STRONGER = {
     "fmnist": dict(epochs=40, batch=256, lr=2e-3, decay=1e-3, shift=2, rates=(0.04, 0.30)),
-    "dvs128": dict(epochs=200, batch=16, lr=1e-3, decay=0.01, clip=1.0, smoothing=0.1, shift=6, rates=(0.04, 0.30),
+    "dvs128": dict(first_seed=1210, epochs=400, batch=16, lr=1e-3, decay=0.01, clip=1.0, smoothing=0.1, shift=6, zoom=0.2,
+                   turn=10, reverse=True, rates=(0.04, 0.30),
                    model=dict(steps=16, channels=[32, 64, 128, 256], votes=10)),
 }
-TARGET = {"nmnist": 0.90, "dvs128": 0.90, "fmnist": 0.90}  # least validation accuracy of networks 2 and 3; none for SHD
-MIRRORED = {"fmnist": list(range(10)), "dvs128": [0, 2, 1, 6, 5, 4, 3, 7, 8, 9, 10]}  # left and right arm change places
+TARGET = {"nmnist": 0.90, "fmnist": 0.90}  # least validation accuracy of networks 2 and 3; none for SHD and DVS128
+MIRRORED = [0, 2, 1, 6, 5, 4, 3, 7, 8, 9, 10]  # DVS128 gestures in a mirror: left and right arm change places
+REVERSED = [0, 1, 2, 4, 3, 6, 5, 7, 8, 9, 10]  # and played backwards: clockwise circles become counter-clockwise
 TRAIN_SEED = 1200  # the study's networks (1200, 1201, 1202); no search ever ran on them before
 MAX_REPLACEMENTS = 5
 
@@ -46,13 +51,35 @@ def _augment(name, x, y, recipe):
         return x * (torch.rand_like(x) > 0.1), y
     if "shift" not in recipe:
         return x, y
-    images = x.reshape(*x.shape[:2], 64, 64, 2).movedim(-1, 2) if name == "dvs128" else x  # height and width come last
+    if name == "dvs128":
+        return _augment_gestures(x, y, recipe)
     mirror = torch.rand(len(x), device="cpu") < 0.5
-    y = torch.where(mirror, torch.tensor(MIRRORED[name])[y], y)
-    images = torch.where(mirror.to(x.device).reshape(-1, *[1] * (images.ndim - 1)), images.flip(-1), images)
+    x = torch.where(mirror.to(x.device).reshape(-1, 1, 1, 1), x.flip(-1), x)
     right, down = torch.randint(-recipe["shift"], recipe["shift"] + 1, (2,)).tolist()
-    images = F.pad(images, (right, -right, down, -down))
-    return (images.movedim(2, -1) if name == "dvs128" else images).reshape(x.shape), y
+    return F.pad(x, (right, -right, down, -down)), y
+
+
+def _augment_gestures(x, y, recipe):
+    """People differ in size, posture and place: every clip gets its own zoom, turn and shift."""
+    images = x.reshape(len(x), -1, 64, 64, 2).movedim(-1, 2)  # clips, time steps, polarities, height, width
+
+    def half_of_them(changed, labels):
+        chosen = torch.rand(len(x), device="cpu") < 0.5
+        return (torch.where(chosen.to(x.device).reshape(-1, 1, 1, 1, 1), changed, images),
+                torch.where(chosen, torch.tensor(labels)[y], y))
+
+    images, y = half_of_them(images.flip(-1), MIRRORED)
+    if recipe.get("reverse"):  # backwards in time, brighter becomes darker: the polarities change places
+        images, y = half_of_them(images.flip(1, 2), REVERSED)
+    turn, zoom, right, down = 2 * torch.rand(4, len(x), device="cpu") - 1
+    turn, zoom = turn * math.radians(recipe.get("turn", 0)), 1 + zoom * recipe.get("zoom", 0)
+    right, down = (move * recipe["shift"] * 2 / 64 for move in (right, down))  # the sampling grid runs from -1 to 1
+    rows = (torch.stack([zoom * turn.cos(), -zoom * turn.sin(), right], dim=1),
+            torch.stack([zoom * turn.sin(), zoom * turn.cos(), down], dim=1))
+    flat = images.flatten(1, 2)
+    grid = F.affine_grid(torch.stack(rows, dim=1).to(x.device), flat.shape, align_corners=False)
+    images = F.grid_sample(flat, grid, mode="nearest", align_corners=False).reshape(images.shape)
+    return images.movedim(2, -1).reshape(x.shape), y
 
 
 def train_network(name, fit, seed, device, recipe):
@@ -126,8 +153,15 @@ def get_benchmark(name, splits, train_seed, folder, device, recipe):
             partial = path.with_suffix(".tmp")
             torch.save(model.state_dict(), partial)
             partial.replace(path)
-        bench = make_benchmark(name, model, splits)
-        if bench.evaluate(bench.theta, bench.beta)[0] is not None:
-            return bench, seed
+        fit, val, test = splits
+        checked = make_benchmark(name, model, splits)
+        start = checked.evaluate(checked.theta, checked.beta)[0]
+        del checked  # its GPU memory is needed for the calibration clips
+        torch.cuda.empty_cache()
+        if start is not None:
+            bench = make_benchmark(name, model, (fit, calibration_clips(fit, val), test))
+            bench.validation_acc = start[1] / len(val[1])
+            if bench.evaluate(bench.theta, bench.beta)[0] is not None:
+                return bench, seed
         print(f"{name}: network {seed} starts outside the firing band and is replaced")
     raise RuntimeError(f"{name}: no usable network")
