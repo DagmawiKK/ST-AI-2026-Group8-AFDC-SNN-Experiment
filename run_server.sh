@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The whole benchmark on one server: download the official data, build it, train three networks per dataset, run every
-# method on them, report.
+# The whole benchmark on one server: download the official data, build it, train the networks, run every method on
+# them, report. Every try is measured on validation and training clips; the results go to results/study2.
 #
 #   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
@@ -31,11 +31,11 @@ DATASETS=("$@")
 [ $# -gt 0 ] || DATASETS=(nmnist shd fmnist dvs128)
 SEEDS=${SEEDS:-0}      # 0: as planned
 WORKERS=${WORKERS:-0}  # 0: automatic
-NETWORKS=${NETWORKS:-1 2 3}
+NETWORKS=${NETWORKS:-1 2 3 4}  # the fourth exists on DVS128 only
 RAW=data/raw
 BUILT=data/processed
-OUTPUT=results/$RUN
-FIGURES=figures/$RUN
+OUTPUT=results/${RUN}2  # the first run, with validation clips only, stays in results/study
+FIGURES=figures/${RUN}2
 
 for name in "${DATASETS[@]}"; do
     case $name in nmnist|shd|dvs128|fmnist) ;; *) echo "Unknown dataset: $name (nmnist, shd, dvs128, fmnist)"; exit 1 ;; esac
@@ -155,6 +155,12 @@ report() {
     "$PYTHON" src/study_report.py --results-dir $OUTPUT --fig-dir $FIGURES | tee $OUTPUT/report.md
 }
 
+# The trained networks of the first run are used again
+mkdir -p $OUTPUT/networks
+for file in results/$RUN/networks/*.pt; do
+    [ ! -f "$file" ] || [ -f "$OUTPUT/networks/$(basename "$file")" ] || cp "$file" $OUTPUT/networks/
+done
+
 if [ $RUN = pilot ]; then
     say "Unit tests"
     "$PYTHON" -m unittest discover -s tests > pilot_tests.log 2>&1 || { tail -40 pilot_tests.log; exit 1; }
@@ -164,7 +170,7 @@ fi
 for name in "${DATASETS[@]}"; do download "$name"; done
 for name in "${DATASETS[@]}"; do
     build "$name"
-    [ "$name" != dvs128 ] || build dvs128 16  # for networks 2 and 3
+    [ "$name" != dvs128 ] || build dvs128 16  # for networks 2 to 4
 done
 [ "$STOP_AFTER" != data ] || exit 0
 
@@ -175,15 +181,6 @@ if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it s
     if compgen -G "$OUTPUT/*_results.json" > /dev/null; then report; fi
     say "PILOT PASSED. Everything ran from download to figures. Start the study with: bash run_server.sh"
     exit
-fi
-
-# SHD searches made by the earlier version of "rivals" belong to the study; the results file comes last, as a sign that
-# the copy is complete
-if [ -f results/rivals/shd_results.json ] && [ ! -f $OUTPUT/shd_results.json ]; then
-    mkdir -p $OUTPUT/networks $OUTPUT/traces
-    cp results/rivals/networks/shd_*.pt $OUTPUT/networks/
-    cp -r results/rivals/traces/shd $OUTPUT/traces/
-    cp results/rivals/shd_results.json $OUTPUT/
 fi
 
 for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train; done

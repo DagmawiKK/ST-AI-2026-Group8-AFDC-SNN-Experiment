@@ -10,7 +10,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from snn_eval import NMNIST, digest_tensors, make_benchmark
-from train_networks import RECIPES, STRONGER, _augment, get_benchmark, restore, train_network
+from train_networks import RECIPES, STRONGER, _augment, get_benchmark, recipe_of, restore, train_network
 
 CPU = torch.device("cpu")
 SHAPES = {"fmnist": ((1, 28, 28), 10), "nmnist": ((10, 578), 10), "shd": ((16, 140), 20), "dvs128": ((10, 8192), 11)}
@@ -78,6 +78,14 @@ class TestTrainNetworks(unittest.TestCase):
         self.assertEqual((seed, same), (2200, 2200))
         self.assertEqual(trained, [1200, 2200])
         self.assertEqual(first.evaluate(first.theta, first.beta), again.evaluate(again.theta, again.beta))
+        self.assertEqual(first.n_val, 2 * len(splits[1][1]))  # validation clips and as many training clips
+        start = make_benchmark("nmnist", first.model, splits).evaluate(first.theta, first.beta)[0]
+        self.assertEqual(first.validation_acc, start[1] / len(splits[1][1]))
+
+    def test_the_fourth_gesture_network_has_the_recipe_of_the_others_and_training_seed_950(self):
+        fourth = recipe_of("dvs128", 4)
+        self.assertEqual(fourth.pop("first_seed") + 3, 950)
+        self.assertEqual(fourth, {k: v for k, v in recipe_of("dvs128", 2).items() if k != "first_seed"})
 
 
 if __name__ == "__main__":

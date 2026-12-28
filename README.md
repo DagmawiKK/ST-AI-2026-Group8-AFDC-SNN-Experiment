@@ -22,11 +22,11 @@ Selection uses the accuracy floor and the firing band. Energy is what AFDC minim
 
 ## Benchmark
 
-Many independent searches on frozen networks, 620 tries each. The main comparison has 15 methods on one network per dataset, with 30 searches per method on N-MNIST and 15 on SHD, DVS128 Gesture and Fashion-MNIST. Smaller parts with 10 searches per method add two more networks per dataset, other accuracy limits (0.5 and 2 points) and energy budgets (0.6 and 0.9) on N-MNIST and Fashion-MNIST, and AFDC without the firing-rate check. All parts are listed in [`src/study_plan.py`](src/study_plan.py); methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
+Many independent searches on frozen networks, 620 tries each. The main comparison has 15 methods on one network per dataset, with 30 searches per method on N-MNIST and 15 on SHD, DVS128 Gesture and Fashion-MNIST. Every try is measured on all validation clips and as many training clips. Smaller parts with 10 searches per method add two more networks per dataset (three on DVS128 Gesture), other accuracy limits (0.5 and 2 points) and energy budgets (0.6 and 0.9) on N-MNIST and Fashion-MNIST, and AFDC without the firing-rate check. All parts are listed in [`src/study_plan.py`](src/study_plan.py); methods, measures and tests are fixed in [`docs/analysis_plan.md`](docs/analysis_plan.md).
 
 ### On a server
 
-One script downloads the official files with `curl`, checks them, builds the data, trains three networks per dataset, runs every method and makes the tables:
+One script downloads the official files with `curl`, checks them, builds the data, trains the networks that are missing, runs every method and makes the tables:
 
 ```bash
 bash run_server.sh pilot                    # first: a short test of everything
@@ -39,7 +39,7 @@ bash run_server.sh rivals                   # everything except AFDC and its var
 
 Searches do not depend on each other, so several run at once, each in its own process with one processor core: up to 8 on N-MNIST and SHD, 3 on DVS128 and 4 on Fashion-MNIST, fewer if the processor or the GPU memory does not allow it. `WORKERS=2` sets the number by hand. The results do not depend on it.
 
-Finished searches are never repeated. Methods, networks and limits that were added to the plan later join the results in `results/study/`, after a check that the code still gives exactly the saved numbers. Networks 2 and 3 of N-MNIST and Fashion-MNIST are only searched if they reach 90 % on validation. SHD needs `h5py`.
+Finished searches are never repeated. Methods, networks and limits that were added to the plan later join the results in `results/study2/`, after a check that the code still gives exactly the saved numbers. Networks 2 and 3 of N-MNIST and Fashion-MNIST are only searched if they reach 90 % on validation. SHD needs `h5py`.
 
 The pilot runs the unit tests, downloads and builds all data, and takes N-MNIST, SHD and DVS128 through training, all methods, tables and figures with two short searches per method. It repeats five searches alone to check that they give the same result as side by side, shows how much running side by side gains, and estimates how long each part of the study will take. Its networks are not part of the study. Fashion-MNIST is only downloaded, because it stays unseen until the study.
 
@@ -66,22 +66,24 @@ Every split is built from the official recordings:
 | Dataset | Official files | Fit / validation / test | Input |
 |---|---|---|---|
 | [N-MNIST](https://data.mendeley.com/datasets/468j46mzdv/1) | `Train.zip`, `Test.zip` | 54,001 / 5,999 / 10,000 | 10 x 30 ms, 17 x 17 x 2, on/off |
-| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins (16 for networks 2 and 3), 64 x 64 x 2, log counts |
+| [DVS128 Gesture](http://research.ibm.com/dvsgesture/) | `DvsGesture/` folder | 960 / 216 / 288, different people | 10 equal bins (16 for networks 2 to 4), 64 x 64 x 2, log counts |
 | [SHD](https://zenkelab.org/datasets/) | `shd_train.h5`, `shd_test.h5` | 6,150 / 2,006 / 1,840, different speakers | 16 equal bins, 140 channels, log counts |
 | Fashion-MNIST | `FashionMNIST/raw/` | 54,000 / 1,000 / 10,000 | 28 x 28 pixels |
 
 ### What is saved
 
+The first run measured every try on validation clips only. Its results are in `results/study/`, with the figures in `figures/study/`, and are the ones shown below. `run_server.sh` starts the second run, with the same networks, and writes to `results/study2/` and `figures/study2/`. The files have the same names in both.
+
 | Where | What |
 |---|---|
 | `results/study/<dataset>_results.json` | Every run of the main comparison: settings found, accuracy, energy, saving after every try; code fingerprint, library versions and GPU |
-| `results/study/<dataset>_<part>_results.json` | The same for the smaller parts: `net2`, `net3`, `floor0.5`, `floor2`, `budget0.6`, `budget0.9`, `noband` |
+| `results/study/<dataset>_<part>_results.json` | The same for the smaller parts: `net2`, `net3`, `net4` (DVS128 Gesture), `floor0.5`, `floor2`, `budget0.6`, `budget0.9`, `noband` |
 | `results/study/traces/` | Log of every single try of every run. Not in this repository (96 MB); every row of the results files holds the checksum of its log |
 | `results/study/networks/` | The trained networks. Keep them: retraining on another GPU can give slightly different ones |
 | `results/study/report.md` | Tables: fitness, gap to the best known answer, Wilcoxon tests, ablation |
 | `figures/study/` | Convergence curves, boxplots and two more figures as SVG, PDF and PNG |
 
-## Results
+## Results of the First Run
 
 1,737 searches on eleven trained networks. Network 2 of DVS128 Gesture was searched on Kaggle (Tesla T4), all others on one RTX 3090. Tables with every method, ablation and test are in [`results/study/report.md`](results/study/report.md), figures in [`figures/study/`](figures/study/).
 
@@ -106,7 +108,7 @@ Median tries until a search first comes within one point of PSO's final saving (
 - Energy is an estimate from internal synaptic operations, without the input layer. With it, AFDC saves 1 to 3 % on N-MNIST, 8 to 12 % on SHD, 35 and 42 % on DVS128 Gesture and 19 to 23 % on Fashion-MNIST.
 - Network 2 of DVS128 Gesture has training seed 950. Its results are in `results/study/dvs128_950_results.json`, because the name `dvs128_net2` belongs to the planned network with seed 1211, which has the same recipe ([`docs/analysis_plan.md`](docs/analysis_plan.md)).
 
-To run the study yourself, move `results/study/` to another place first: finished searches without their logs are not continued.
+To repeat the second run from the start, move `results/study2/` to another place first and keep its `networks/` folder.
 
 ## Archived Results of the First Version
 

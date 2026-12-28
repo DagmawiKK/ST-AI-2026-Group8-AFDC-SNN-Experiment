@@ -59,7 +59,7 @@ class TestStudyReport(unittest.TestCase):
     def test_the_parts_of_every_dataset(self):
         labels = {name: [part.label for part in parts(name)] for name in ("nmnist", "shd", "dvs128", "fmnist")}
         few, all_parts = ["", "net2", "net3", "noband"], ["", "net2", "net3", "floor0.5", "floor2", "budget0.6", "budget0.9", "noband"]
-        self.assertEqual(labels, dict(nmnist=all_parts, shd=few, dvs128=few, fmnist=all_parts))
+        self.assertEqual(labels, dict(nmnist=all_parts, shd=few, dvs128=["", "net2", "net3", "net4", "noband"], fmnist=all_parts))
         self.assertNotIn("sg_threshold", parts("dvs128")[1].methods)
 
     def test_tries_to_goal_and_direction_of_every_test(self):

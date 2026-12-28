@@ -175,6 +175,7 @@ class Benchmark:
     test: tuple
     batch: int
     microbatch: int
+    validation_acc: float | None = None  # of the trained network, on the validation clips alone
 
     def __post_init__(self):
         self.model.eval().requires_grad_(False)
@@ -264,6 +265,16 @@ def digest_tensors(tensors):
         digest.update(str((array.shape, array.dtype)).encode())
         digest.update(memoryview(array).cast("B"))
     return digest.hexdigest()
+
+
+def calibration_clips(fit, val):
+    """The clips on which every try is measured: all validation clips and as many training clips, drawn once.
+
+    The trained network knows its training clips, so a setting that damages it shows there first. Validation clips alone
+    let gains by luck on some clips hide losses on others.
+    """
+    drawn = torch.from_numpy(np.random.default_rng(0).permutation(len(fit[0]))[:len(val[0])])
+    return tuple(torch.cat([v, f[drawn]]) for v, f in zip(val, fit))
 
 
 def make_benchmark(name, model, splits):

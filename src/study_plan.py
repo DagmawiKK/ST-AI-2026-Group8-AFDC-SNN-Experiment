@@ -8,7 +8,7 @@ DATASETS = {"nmnist": "N-MNIST", "shd": "SHD", "dvs128": "DVS128 Gesture", "fmni
 SEEDS = {"nmnist": 30, "shd": 15, "dvs128": 15, "fmnist": 15}  # searches per method in the main comparison
 EXTRA_SEEDS = 10  # searches per method in every other part
 BUDGETS = {"nmnist": 0.75, "shd": 0.80, "dvs128": 0.80, "fmnist": 0.75}  # SOP budget / starting SOPs
-NETWORKS = (1, 2, 3)
+NETWORKS = (1, 2, 3, 4)  # the fourth only on DVS128: the network with training seed 950
 LIMITS_ON = ("nmnist", "fmnist")  # datasets on which other accuracy limits and energy budgets are tried
 
 FAMILIES = {
@@ -49,7 +49,8 @@ def parts(name):
     """All comparisons on one dataset, the most important first."""
     main = Part(("afdc", *(m for methods in FAMILIES.values() for m in methods)), SEEDS[name])
     compared = ("afdc", *(m for m in RIVALS if m != "sg_threshold"))  # the slowest method, and it saved least on network 1
-    networks = [Part(compared, label=f"net{k}", title=f"Network {k}", network=k) for k in NETWORKS[1:]]
+    networks = [Part(compared, label=f"net{k}", title=f"Network {k}", network=k)
+                for k in ((2, 3, 4) if name == "dvs128" else (2, 3))]
     floors = [Part(("afdc", "standard_de", "pso", "bo"), label=f"floor{points}", title=f"Accuracy limit {points} points",
                    limits=dict(delta=points / 100)) for points in (0.5, 2)]
     # The energy budget does not enter AFDC's search, so its searches of the main comparison count here as well.

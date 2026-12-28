@@ -391,8 +391,8 @@ def side_by_side(jobs, workers, source):
         pool.shutdown(cancel_futures=True)
 
 
-def reaches_target(name, network, bench, start):
-    return network == 1 or start[1] >= TARGET.get(name, 0) * bench.n_val
+def reaches_target(name, network, bench):
+    return network == 1 or name not in TARGET or bench.validation_acc >= TARGET[name]
 
 
 def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
@@ -405,8 +405,8 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
     source = name, data_dir, folder / "networks", part.network, device, pilot
     bench, train_seed = open_network(*source)
     start, _ = bench.evaluate(bench.theta, bench.beta)
-    if not pilot and not reaches_target(name, part.network, bench, start):
-        print(f"{file}: SKIPPED. Network {train_seed} has {100 * start[1] / bench.n_val:.1f} % of the validation clips right, "
+    if not pilot and not reaches_target(name, part.network, bench):
+        print(f"{file}: SKIPPED. Network {train_seed} has {100 * bench.validation_acc:.1f} % of the validation clips right, "
               f"below the target of {100 * TARGET[name]:.0f} %", flush=True)
         return
     meta = describe(bench, train_seed, recipe_of(name, part.network), cfg, pilot, part.methods)
@@ -416,14 +416,14 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
     else:
         test, _ = bench.evaluate(bench.theta, bench.beta, test=True)
         network = dict(train_seed=train_seed, theta=bench.theta.tolist(), beta=bench.beta.tolist(),
-                       **_metrics(bench, cfg, start, test))
+                       validation_acc=bench.validation_acc, **_metrics(bench, cfg, start, test))
         state, done = dict(protocol_id=key, manifest=meta, planned_seeds=planned, network=network, rows=[]), set()
     state["planned_seeds"] = max(state["planned_seeds"], seeds or 0)
     _save(path, state)
     jobs = [(method, seed, cfg, key, meta["weights"], folder, file) for seed in range(seeds or planned)
             for method in part.methods if (method, seed) not in done and not (seed and method in DETERMINISTIC)
             and not (rivals and method not in RIVALS)]
-    jobs.sort(key=lambda job: job[0] not in RIVALS)  # their results stay valid if AFDC changes later, so they come first
+    jobs.sort(key=lambda job: job[0] not in ("afdc", "pso"))  # first the pair that shows whether the run is worth finishing
     workers = workers or searches_at_once(bench)
     print(f"{file}: {part.title} · {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
 
@@ -440,7 +440,7 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
         state["rows"].sort(key=lambda r: (r["seed"], part.methods.index(r["method"])))
         _save(path, state)
         hours = (time.perf_counter() - clock) / 3600
-        print(f"{count}/{len(jobs)} seed {row['seed']} {row['method']}: {row['curve_saving'][-1]:.1f} % saved on validation, "
+        print(f"{count}/{len(jobs)} seed {row['seed']} {row['method']}: {row['curve_saving'][-1]:.1f} % saved, "
               f"{row['n_rejected']} rejected, {row['elapsed_seconds']:.0f} s · about {hours * (len(jobs) - count) / count:.1f} h left",
               flush=True)
     if pilot and jobs:
@@ -480,22 +480,23 @@ def check_pilot(source, folder, cfg, state, workers):
 
 def train(name, data_dir, output, device, networks):
     """Train the networks that are missing and check them. No search and no test clips."""
-    for network in networks:
+    for network in sorted({part.network for part in parts(name)} & set(networks)):
         bench, seed = open_network(name, data_dir, Path(output) / "networks", network, device)
         start, _ = bench.evaluate(bench.theta, bench.beta)
         if bench.evaluate(bench.theta, bench.beta, cached=False)[0] != start:
             raise ValueError("Cached and uncached metrics disagree")
-        verdict = "" if reaches_target(name, network, bench, start) else \
+        verdict = "" if reaches_target(name, network, bench) else \
             f" · BELOW THE TARGET of {100 * TARGET[name]:.0f} %, no search will run on it"
-        print(f"{name}: network {network} (training seed {seed}) ready, {100 * start[1] / bench.n_val:.1f} % of {bench.n_val} "
-              f"validation clips right, firing rates {[round(r, 3) for r in start[3]]}{verdict}", flush=True)
+        print(f"{name}: network {network} (training seed {seed}) ready, {100 * bench.validation_acc:.1f} % of the "
+              f"validation clips and {100 * start[1] / bench.n_val:.1f} % of the {bench.n_val} calibration clips right, "
+              f"firing rates {[round(r, 3) for r in start[3]]}{verdict}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", choices=DATASETS)
     parser.add_argument("--data-dir", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("results/study"))
+    parser.add_argument("--output", type=Path, default=Path("results/study2"))
     parser.add_argument("--seeds", type=int, help=f"Searches per method; more can be added later. Planned (0): {SEEDS}, 10 in the smaller parts")
     parser.add_argument("--workers", type=int, help="Searches at once. 0: what the processor and the GPU allow")
     parser.add_argument("--networks", type=int, nargs="+", choices=NETWORKS, default=NETWORKS,

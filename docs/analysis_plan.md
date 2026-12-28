@@ -104,4 +104,23 @@ A sixth recipe, with 400 epochs and wider first layers, finished after this choi
 - **Machine.** They run on the same server as the rest (RTX 3090).
 - Everything else stays as planned: AFDC and the standard methods except surrogate-gradient thresholds, 10 searches each.
 
-Still open: the gap between validation and unseen clips. It is measured in every part, and nothing is done about it yet.
+## Second run: calibration on validation and training clips
+
+Written on 28 December 2026, after all results of the first run were known and before any search of the second run. The first run left a gap: the floor of one point held on validation, but AFDC lost more than that on unseen clips of DVS128, Fashion-MNIST and network 1 of SHD.
+
+- **The change.** Every try is measured on all validation clips plus as many training clips, drawn once (`calibration_clips` in `src/snn_eval.py`). The floor of one point, the firing band and the energy count all of these clips. Everything else is the same: networks, methods, 620 tries, limits, search seeds, test clips. It applies to all methods alike.
+- **Why.** On practice networks, answers that held the floor on validation had lost far more on the training clips, 6 to 10 points on DVS128. The trained network has nearly all training clips right, so damage shows there and cannot be hidden by lucky gains on other clips.
+- **Clips per try.** Twice as many as in the first run. The number of tries is the same, the computing time is up to twice as long.
+- **How the mix was chosen.** AFDC with 140 tries on practice networks outside the study. Energy saved % / points lost on people or clips that neither training nor search had seen:
+
+| Practice networks | Validation clips only | Same number, half of them training clips | All validation clips and as many training clips |
+|---|---:|---:|---:|
+| DVS128 (6) | 25.9 / 3.12 | 24.4 / 3.52 | 21.7 / 1.45 |
+| SHD (5) | 21.6 / 6.79 | 19.2 / 3.75 | 18.4 / 3.10 |
+| N-MNIST, 1,000 validation clips (3) | 32.5 / 2.29 | 29.3 / 1.61 | 28.2 / 1.19 |
+
+- **Expected.** Less accuracy lost than in the first run and 3 to 4 points less energy saved. The mean loss stayed above one point on the practice networks, most of all on SHD, so the same is expected here. PSO was not part of this comparison; whether AFDC keeps its lead is open.
+- **Fashion-MNIST.** No local test used it. Its loss in the first run was known when the change was made, so it is no longer an unseen dataset for this change.
+- **Networks.** The thirteen networks of the first run, not trained again: three per dataset and, on DVS128, training seed 950 as network 4. A network is replaced only if it starts outside the firing band, on the validation clips or on the calibration clips.
+- **Results.** In `results/study2/`. The first run stays in `results/study/`, and both are reported.
+- **Order.** AFDC and PSO run first on every network.
