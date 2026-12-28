@@ -395,8 +395,11 @@ def reaches_target(name, network, bench):
     return network == 1 or name not in TARGET or bench.validation_acc >= TARGET[name]
 
 
-def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, rivals=False):
-    """Run what is missing of one part. Every finished search is saved at once, so the run can stop at any time."""
+def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, pilot=False, only=None):
+    """Run what is missing of one part, or of the methods in `only`.
+
+    Every finished search is saved at once, so the run can stop at any time.
+    """
     planned = PILOT["seeds"] if pilot else part.seeds
     limits = dict(sop_budget_ratio=BUDGETS[name], **(dict(n_generations=PILOT["generations"]) if pilot else {}))
     cfg = AFDCConfig(**{**limits, **part.limits})
@@ -422,7 +425,7 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
     _save(path, state)
     jobs = [(method, seed, cfg, key, meta["weights"], folder, file) for seed in range(seeds or planned)
             for method in part.methods if (method, seed) not in done and not (seed and method in DETERMINISTIC)
-            and not (rivals and method not in RIVALS)]
+            and not (only and method not in only)]
     jobs.sort(key=lambda job: job[0] not in ("afdc", "pso"))  # first the pair that shows whether the run is worth finishing
     workers = workers or searches_at_once(bench)
     print(f"{file}: {part.title} · {key[:12]} · {len(done)} searches done, {len(jobs)} to do, {workers} at once · {path}", flush=True)
@@ -452,11 +455,13 @@ def run_part(part, name, data_dir, output, device, *, seeds=None, workers=None, 
         check_pilot(source, folder, cfg, state, workers)
 
 
-def run_suite(name, data_dir, output, device, *, networks=NETWORKS, pilot=False, rivals=False, **options):
+def run_suite(name, data_dir, output, device, *, networks=NETWORKS, pilot=False, only=None, limits=True, **options):
     for part in parts(name):
-        if part.network not in networks or (pilot and part.network > 2) or (rivals and not set(part.methods) & set(RIVALS)):
+        if part.limits and not limits:
+            continue
+        if part.network not in networks or (pilot and part.network > 2) or (only and not set(part.methods) & set(only)):
             continue  # network 3 is trained like network 2, so the pilot leaves it out
-        run_part(part, name, data_dir, output, device, pilot=pilot, rivals=rivals, **options)
+        run_part(part, name, data_dir, output, device, pilot=pilot, only=only, **options)
     print_report(name, load_states(name, Path(output)))
 
 
@@ -504,9 +509,10 @@ def main():
     parser.add_argument("--train", action="store_true", help="Only train and check the networks; no search, no test clips")
     parser.add_argument("--pilot", action="store_true", help="Test the whole chain with short searches on other networks")
     parser.add_argument("--rivals", action="store_true", help="Only the standard methods; AFDC and its variants can follow later")
+    parser.add_argument("--calibration", action="store_true", help="Only AFDC and PSO, on every network under the usual limits")
     args = parser.parse_args()
-    if args.pilot and args.rivals:
-        parser.error("The pilot tests all methods")
+    if args.pilot + args.rivals + args.calibration > 1:
+        parser.error("Choose one of --pilot (all methods), --rivals and --calibration")
     if args.pilot and args.dataset == "fmnist":
         parser.error("Fashion-MNIST stays unseen until the study")
     make_repeatable()
@@ -516,7 +522,8 @@ def main():
         train(args.dataset, data_dir, args.output, device, args.networks)
     else:
         run_suite(args.dataset, data_dir, args.output, device, networks=args.networks, seeds=args.seeds,
-                  workers=args.workers, pilot=args.pilot, rivals=args.rivals)
+                  workers=args.workers, pilot=args.pilot, limits=not args.calibration,
+                  only=RIVALS if args.rivals else ("afdc", "pso") if args.calibration else None)
 
 
 if __name__ == "__main__":

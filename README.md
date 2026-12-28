@@ -64,6 +64,7 @@ It makes its own Python environment in `.venv` (Python 3.10 or newer). Parts of 
 
 ```bash
 bash run_server.sh pilot                    # short test of the whole chain on other networks
+bash run_server.sh calibration              # AFDC and PSO only, on every network
 bash run_server.sh dvs128                   # one dataset only
 NETWORKS="2 3" bash run_server.sh dvs128    # some networks only
 .venv/bin/python src/study_report.py        # tables of everything finished so far

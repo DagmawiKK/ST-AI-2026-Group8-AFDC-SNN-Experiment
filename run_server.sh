@@ -8,6 +8,7 @@
 #   bash run_server.sh train              only train the networks and show their accuracy
 #   bash run_server.sh                    the study: whatever is missing on N-MNIST, SHD, Fashion-MNIST and DVS128
 #   bash run_server.sh dvs128             the study on this dataset only
+#   bash run_server.sh calibration        only AFDC and PSO on every network; the full command adds the rest later
 #   bash run_server.sh rivals             the study without AFDC and its variants; the full command adds them later
 #   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
 #   NETWORKS="2 3" bash run_server.sh dvs128    only these networks, so that several machines can share the work
@@ -25,7 +26,7 @@ STOP_AFTER=
 case ${1:-} in
 pilot) RUN=pilot; shift ;;
 data|train) STOP_AFTER=$1; shift ;;
-rivals) METHODS=--rivals; shift ;;
+rivals|calibration) METHODS=--$1; shift ;;
 esac
 DATASETS=("$@")
 [ $# -gt 0 ] || DATASETS=(nmnist shd fmnist dvs128)
