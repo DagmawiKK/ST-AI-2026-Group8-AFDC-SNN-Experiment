@@ -1,6 +1,6 @@
 # Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE](docs/AFDC_Paper_IEEE.pdf) ([Overleaf package](docs/AFDC_Paper_IEEE_Overleaf.zip)) and [Springer Nature](docs/AFDC_Paper_Springer.pdf) ([Overleaf package](docs/AFDC_Paper_Springer_Overleaf.zip)).
+Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE Access](docs/AFDC_Paper_IEEEAccess.pdf) ([Overleaf package](docs/AFDC_Paper_IEEEAccess_Overleaf.zip)) and [Springer Nature](docs/AFDC_Paper_Springer.pdf) ([Overleaf package](docs/AFDC_Paper_Springer_Overleaf.zip)).
 
 Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
@@ -43,6 +43,20 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 
 ![Saving against the number of evaluations](figures/study/saving_by_tries.png)
 
+## Reducing the accuracy loss
+
+Measuring every setting on all validation examples and as many training examples cuts the mean loss on test data in half (Section 5.6 of the paper, V-F in the IEEE layout). This second run was made after the results above were known. It has 1,764 searches on twelve networks: the ten networks above other than network 2 of DVS128 Gesture, and two further networks of DVS128 Gesture (training seeds 1211 and 1212). Means over the twelve networks, searches 0 to 9, on test data:
+
+| Method | SOPs saved (%), validation only | Accuracy lost (points) | SOPs saved (%), with training examples | Accuracy lost (points) |
+|---|---:|---:|---:|---:|
+| AFDC | 25.0 | 3.30 | 22.0 | 1.54 |
+| DE | 20.9 | 2.11 | 18.4 | 0.98 |
+| PSO | 22.8 | 2.40 | 20.2 | 1.21 |
+| BO | 22.7 | 2.34 | 19.8 | 1.05 |
+| CMA-ES | 23.0 | 2.51 | 19.9 | 1.23 |
+
+AFDC has the lowest median number of evaluations on all twelve networks in this run as well. All results are in [`results/with_training_examples/`](results/with_training_examples/), with a [report](results/with_training_examples/report.md) of their own. The code of this run is on the branch `second-run-code`.
+
 ## Repository
 
 | Path | Content |
@@ -60,8 +74,9 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 | `src/study_report.py`, `src/statsutil.py` | Tables, paired tests and figures |
 | `results/study/*_results.json` | Every search: settings found, accuracy, SOPs, saving after every evaluation |
 | `results/study/networks/` | The trained networks; the number is the training seed |
+| `results/with_training_examples/` | The second run in the same format. Here `dvs128_net2` and `dvs128_net3` are the networks with training seeds 1211 and 1212; `validation_only/` holds their searches on validation examples only, `networks/` the two networks |
 | `docs/` | The paper in both layouts, Overleaf packages with the LaTeX sources, and the early drafts of Sections 3 and 4 |
-| `src/make_tables.py` | Writes every results table and figure of the paper from `results/study/` to `output/` |
+| `src/make_tables.py` | Writes every results table and figure of the paper from `results/` to `output/` |
 | `tests/` | Unit tests |
 
 The results files are named `<dataset>_<part>_results.json`: no part for the main comparison on network 1, `net2` and `net3` for the other networks, `floor0.5` and `floor2` for other accuracy floors, `budget0.6` and `budget0.9` for other SOP budgets, `noband` for AFDC without the firing-rate band. The logs of the single evaluations (96 MB) are available upon request; every search holds the checksum of its log.
