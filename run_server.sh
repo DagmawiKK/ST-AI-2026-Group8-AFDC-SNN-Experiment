@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The whole benchmark on one server: download the official data, build it, train three networks per dataset, run every
-# method on them, report.
+# The whole paper with one command: download the official data, build it, take three trained networks per dataset, run
+# every method on every network, and write the report, the tables and the figures of the paper.
 #
 #   bash run_server.sh pilot              first: a short test of everything, on networks outside the study
 #   bash run_server.sh pilot nmnist       the same test for some datasets only
@@ -8,6 +8,7 @@
 #   bash run_server.sh train              only train the networks and show their accuracy
 #   bash run_server.sh                    the study: whatever is missing on N-MNIST, SHD, Fashion-MNIST and DVS128
 #   bash run_server.sh dvs128             the study on this dataset only
+#   bash run_server.sh calibration        only AFDC and PSO on every network; the full command adds the rest later
 #   bash run_server.sh rivals             the study without AFDC and its variants; the full command adds them later
 #   SEEDS=30 bash run_server.sh dvs128    another number of searches per method; finished ones are kept
 #   NETWORKS="2 3" bash run_server.sh dvs128    only these networks, so that several machines can share the work
@@ -25,7 +26,7 @@ STOP_AFTER=
 case ${1:-} in
 pilot) RUN=pilot; shift ;;
 data|train) STOP_AFTER=$1; shift ;;
-rivals) METHODS=--rivals; shift ;;
+rivals|calibration) METHODS=--$1; shift ;;
 esac
 DATASETS=("$@")
 [ $# -gt 0 ] || DATASETS=(nmnist shd fmnist dvs128)
@@ -177,8 +178,12 @@ if [ $RUN = pilot ]; then  # Fashion-MNIST is only downloaded and unpacked: it s
     exit
 fi
 
-for name in "${DATASETS[@]}"; do say "Training the networks: $name"; benchmark "$name" --train; done
+for name in "${DATASETS[@]}"; do say "Checking the networks, training only missing ones: $name"; benchmark "$name" --train; done
 [ "$STOP_AFTER" != train ] || exit 0
 for name in "${DATASETS[@]}"; do say "Running the searches: $name"; benchmark "$name" $METHODS; done
 report
-say "Finished. Results: $OUTPUT/, figures: $FIGURES/"
+if [ ${#DATASETS[@]} = 4 ] && [ "$NETWORKS" = "1 2 3" ] && [ -z "$METHODS" ]; then
+    say "Tables and figures of the paper"
+    "$PYTHON" src/make_tables.py $OUTPUT
+fi
+say "Finished. Results: $OUTPUT/, figures: $FIGURES/, paper: output/"

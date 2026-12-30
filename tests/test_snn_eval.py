@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from lif import predict_chunk
-from snn_eval import Benchmark, FashionSNN, GestureSNN, NMNIST, STEPS, digest_tensors, fit_logits
+from snn_eval import Benchmark, FashionSNN, GestureSNN, NMNIST, STEPS, calibration_clips, digest_tensors, fit_logits
 
 
 class EvaluationTest(unittest.TestCase):
@@ -100,6 +100,15 @@ class EvaluationTest(unittest.TestCase):
         self.assertGreater(float(theta.grad.abs().sum()), 0)
         self.assertTrue(all(not p.requires_grad and p.grad is None for p in model.parameters()))
         self.assertEqual(digest_tensors(model.state_dict().values()), before)
+
+    def test_calibration_clips_are_all_validation_clips_and_as_many_training_clips(self):
+        fit = torch.arange(100, 150).float()[:, None], torch.arange(100, 150)
+        val = torch.arange(8).float()[:, None], torch.arange(8)
+        x, y = calibration_clips(fit, val)
+        self.assertEqual(x[:, 0].tolist(), y.tolist())  # every clip keeps its label
+        self.assertEqual(y[:8].tolist(), list(range(8)))
+        self.assertEqual((len(set(y.tolist())), int(y[8:].min()) >= 100), (16, True))
+        self.assertTrue(torch.equal(y, calibration_clips(fit, val)[1]))
 
 
 if __name__ == "__main__":

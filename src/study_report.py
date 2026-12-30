@@ -19,7 +19,7 @@ FASHION_INPUT = 82 * 82 * 16 * 4.6 / 0.9
 EARLY = (100, 200)  # tries after which the saving is reported besides the final one
 ENDPOINTS = (  # (measure, name, sign that favours AFDC)
     ("tries", "Tries to goal", -1),
-    ("final", "Saving on validation", 1),
+    ("final", "Saving on calibration clips", 1),
     ("saved", "Saving on unseen clips", 1),
     ("lost", "Accuracy lost on unseen clips", -1),
 )
@@ -103,7 +103,7 @@ def compare(results):
 
 
 def fitness(results):
-    """Fitness of every run: energy left on validation in % of the start, over tries that keep the limits. Lower is better.
+    """Fitness of every run: energy left on the calibration clips in % of the start, over tries that keep the limits. Lower is better.
 
     The true optimum is unknown, so the gap is measured to the best answer of any run of any method.
     """
@@ -122,7 +122,7 @@ def print_report(name, states):
         state = states[part.label]
         results = collect(name, state)
         print_comparison(name, part, state, results)
-        if results and not part.label:
+        if results:
             print_details(state, results)
         if "afdc" in results:
             print_tests(results)
@@ -138,7 +138,7 @@ def print_comparison(name, part, state, results):
     if state["manifest"].get("pilot"):
         print("PILOT: short searches on a network outside the study. These numbers say nothing about the methods.\n")
     print(f"Frozen network {part.network} (training seed {network['train_seed']}): {100 * network['val_acc']:.1f} % correct on "
-          f"validation, {100 * network['test_acc']:.1f} % on unseen clips. {runs} searches per method, {tries} tries each.\n")
+          f"the calibration clips, {100 * network['test_acc']:.1f} % on unseen clips. {runs} searches per method, {tries} tries each.\n")
     missing = [LABELS[m] for m in state["manifest"]["methods"] if m not in results]
     if missing:
         print(f"Not finished yet, so not shown: {', '.join(missing)}.\n")
@@ -151,7 +151,7 @@ def print_comparison(name, part, state, results):
         over = int((r["lost"] > 1 + 1e-9).sum())
         print(f"| {LABELS[method]} | {_mean(r['saved'])} | {_mean(r['total'])} | {_mean(r['lost'], 2)} | {over}/{runs} | "
               f"{_mean(r['average'])} | {np.median(r['tries']):.0f} | {int((r['tries'] == 2 * tries).sum())}/{runs} |")
-    print(f"\nMean ± sample SD on unseen clips. Goal: within one point of standard PSO's final validation saving with "
+    print(f"\nMean ± sample SD on unseen clips. Goal: within one point of standard PSO's final saving on the calibration clips with "
           f"the same seed; a run that never gets there is charged {2 * tries} tries.")
     if set(DETERMINISTIC) & set(results):
         print(f"{' and '.join(LABELS[m] for m in DETERMINISTIC)} make no random choice: one search stands for every seed.")
@@ -162,7 +162,7 @@ def print_comparison(name, part, state, results):
 def print_details(state, results):
     runs, tries = state["planned_seeds"], tries_per_run(state)
     shown = " / ".join(str(min(t, tries)) for t in (*EARLY, tries))
-    print(f"\n| Method | Saving on validation after {shown} tries % | Floor held | All limits held | "
+    print(f"\n| Method | Saving on calibration clips after {shown} tries % | Floor held | All limits held | "
           "Worst accuracy loss | Seconds per search |")
     print("|---|---:|---:|---:|---:|---:|")
     for method, r in results.items():
@@ -181,7 +181,7 @@ def print_details(state, results):
             against, p = f"{100 * (values.mean() / left['afdc'].mean() - 1):+.2f}", f"{tests[method, 'final']['p']:.4f}"
         spread = f"{np.std(values, ddof=1):.2f}" if runs > 1 else "-"
         print(f"| {LABELS[method]} | {values.mean():.2f} | {spread} | {values.min():.2f} | {gap[method].mean():.2f} | {against} | {p} |")
-    print("\nFitness: energy left on validation in % of the start, counting only tries that keep the accuracy floor and the "
+    print("\nFitness: energy left on the calibration clips in % of the start, counting only tries that keep the accuracy floor and the "
           "firing band; lower is better. Best known: the best answer of any run. + is worse than AFDC. p: paired two-sided "
           "test over search seeds, Holm-corrected.")
     print("Seconds per search are for orientation only: several searches ran at once.")
@@ -206,11 +206,12 @@ def print_tests(results):
 def print_networks(networks):
     """The same methods on every network: does the order of the methods repeat?"""
     print("\n## All networks: energy saved % / points of accuracy lost / median tries to goal\n")
-    print("| Method | " + " | ".join(f"Network {k}" for k in networks) + " |")
-    print("|---|" + "---:|" * len(networks))
+    print("| Method | " + " | ".join(f"Network {k}" for k in networks) + " | All searches |")
+    print("|---|" + "---:|" * (len(networks) + 1))
     for method in LABELS:
         found = [results.get(method) for results in networks.values()]
         if sum(r is not None for r in found) > 1:
+            found.append(None if None in found else {key: np.concatenate([r[key] for r in found]) for key in ("saved", "lost", "tries")})
             print(f"| {LABELS[method]} | " + " | ".join(
                 f"{r['saved'].mean():.1f} / {r['lost'].mean():.2f} / {np.median(r['tries']):.0f}" if r else "-" for r in found) + " |")
 
@@ -223,7 +224,7 @@ def print_limits(name, states):
     main = states[""]
     seeds = max(states[part.label]["planned_seeds"] for part in changed)
     print(f"\n## {DATASETS[name]}: other limits (network 1, searches 0 to {seeds - 1})\n")
-    print("| Limits | Method | Energy saved % | Accuracy lost (points) | Runs over the accuracy limit | Saving on validation % "
+    print("| Limits | Method | Energy saved % | Accuracy lost (points) | Runs over the accuracy limit | Saving on calibration clips % "
           "| Tries to goal (median) | Energy budget met |")
     print("|---|---|---:|---:|---:|---:|---:|---:|")
     outside = None
@@ -241,17 +242,17 @@ def print_limits(name, states):
             r, runs = results[method], state["planned_seeds"]
             over = int((r["lost"] > 100 * config["delta"] + 1e-9).sum())
             met = int((r["final"] >= 100 * (1 - config["sop_budget_ratio"]) - 1e-9).sum())
-            print(f"| {part.title} | {LABELS[method]} | {_mean(r['saved'])} | {_mean(r['lost'], 2)} | {over}/{runs} | "
+            print(f"| {part.title if part.limits else 'Usual limits'} | {LABELS[method]} | {_mean(r['saved'])} | {_mean(r['lost'], 2)} | {over}/{runs} | "
                   f"{_mean(r['final'])} | {np.median(r['tries']):.0f} | {met}/{runs} |")
         if part.label == "noband" and results:
             band = main["manifest"]["config"]
             outside = sum(any(not band["r_min"] <= rate <= band["r_max"] for rate in row["val_layer_rates"])
                           for row in state["rows"]), len(state["rows"])
     config = main["manifest"]["config"]
-    print(f"\nMain comparison: accuracy limit {100 * config['delta']:g} point, energy budget {config['sop_budget_ratio']:g} of the "
+    print(f"\nUsual limits: accuracy limit {100 * config['delta']:g} point, energy budget {config['sop_budget_ratio']:g} of the "
           "start. The goal is set by PSO, under the same limits where it ran.")
     if any("sop_budget_ratio" in part.limits for part in changed):
-        print("AFDC does not use the energy budget, so its rows for other budgets are the searches of the main comparison.")
+        print("AFDC does not use the energy budget, so its rows for other budgets are its searches under the usual limits.")
     if outside:
         print(f"Without the firing-rate check, {outside[0]} of {outside[1]} returned answers have a layer outside 2-35 %.")
 
@@ -295,7 +296,7 @@ def draw_figures(states, folder):
             ax.plot(np.arange(1, curves.shape[1] + 1), np.median(curves, axis=0), color=color, linestyle=dash, linewidth=2,
                     label=LABELS[method], zorder=3 if method == "afdc" else 2)
         ax.set(title=DATASETS[name], xlabel="Tries", xlim=(1, tries_per_run(state)))
-    axes[0, 0].set_ylabel("Energy saved on validation (%)\nmedian over runs")
+    axes[0, 0].set_ylabel("Energy saved on calibration clips (%)\nmedian over runs")
     finish(fig, "saving_by_tries", axes[0, 0])
 
     sideways = {"orientation": "horizontal"} if "orientation" in inspect.signature(plt.boxplot).parameters else {"vert": False}
@@ -309,7 +310,7 @@ def draw_figures(states, folder):
                            medianprops=dict(color="#191919", linewidth=1.5), flierprops=dict(marker=".", markersize=4))
         for box, method in zip(boxes["boxes"], methods):
             box.set(facecolor=looks["afdc"][0] if method == "afdc" else "#d9d9d9", edgecolor="#666666")
-        ax.set(title=DATASETS[name], xlabel="Final energy saved on validation (%)", yticks=range(1, len(order) + 1),
+        ax.set(title=DATASETS[name], xlabel="Final energy saved on calibration clips (%)", yticks=range(1, len(order) + 1),
                yticklabels=[LABELS[m] for m in order])
         ax.grid(axis="y", visible=False)
     finish(fig, "final_saving_boxplot")

@@ -31,9 +31,9 @@ UNITS = {"nmnist": (1, 1, 0, "spikes, SOPs, nJ"), "shd": (1, 1e3, 1, "spikes, th
          "dvs128": (1e3, 1e6, 1, "thousand spikes, million SOPs, $\\mu$J"),
          "fmnist": (1e3, 1e6, 2, "thousand spikes, million SOPs, $\\mu$J")}
 WAIT = r"\textcolor{red}{--}"
-# figure width, the three figure heights, place of the label of the 0.5-point limit, font
-VERSIONS = {"ieee": (7.0, (4.2, 4.4, 2.7), (-17, 3), {"font.family": "Times New Roman", "mathtext.fontset": "stix"}),
-            "springer": (6.4, (4.6, 4.8, 2.9), (5, -9), {})}
+# figure width, the three figure heights, font
+VERSIONS = {"ieee": (7.0, (4.2, 4.4, 2.7), {"font.family": "Times New Roman", "mathtext.fontset": "stix"}),
+            "springer": (6.4, (4.6, 4.8, 2.9), {})}
 
 
 def cell(values, digits=1):
@@ -75,12 +75,12 @@ def load(folder):
 def datasets(networks):
     lines = []
     for (name, k), (state, _, _) in networks.items():
-        n, size = state["network"], int(SIZES[name].split(" / ")[1].replace(",", ""))
+        n, size = state["network"], 2 * int(SIZES[name].split(" / ")[1].replace(",", ""))  # and as many training examples
         correct = round(n["val_acc"] * size)
         start = n["val_sop_per_sample"]
         lines.append(" & ".join([
             DATASETS[name].replace("DVS128 Gesture", "DVS128") if k == 1 else "", str(k), str(n["train_seed"]),
-            SIZES[name] if k == 1 else "", f"{100 * n['val_acc']:.1f}", f"{100 * n['test_acc']:.1f}",
+            SIZES[name] if k == 1 else "", f"{100 * n['validation_acc']:.1f}", f"{100 * n['test_acc']:.1f}",
             f"{correct:,}", f"{int(np.ceil(round(correct - 0.01 * size, 6))):,}", f"{start:,.0f}"]) + r" \\")
         if name != "fmnist" and (name, k + 1) not in networks:
             lines.append(r"\addlinespace[2pt]")
@@ -105,7 +105,7 @@ def tries(networks):
 
 
 def early(networks, at=100):
-    """Mean saving on validation after a small budget; no target involved."""
+    """Mean saving on the calibration data after a small budget; no target involved."""
     lines = []
     for (name, k), (state, _, _) in networks.items():
         curve = {m: np.mean([x["curve_saving"] for x in state["rows"] if x["method"] == m], axis=0)
@@ -249,7 +249,7 @@ def limits(states):
             points, r = found[label]
             row = [title]
             for method in ("afdc", "pso", "bo", "standard_de"):
-                row += [f"{r[method]['saved'].mean():.1f} / {r[method]['lost'].mean():.2f}", median(r[method]["tries"])]
+                row += [f"{r[method]['saved'].mean():.1f} / {r[method]['lost'].mean():.2f}".replace("-", "$-$"), median(r[method]["tries"])]
             lines.append(" & ".join(row) + r" \\")
     write("limits", lines)
 
@@ -286,7 +286,7 @@ def figures(networks, states, version):
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
-    folder, (width, heights, label_place, font) = OUTPUT / version / "figures", VERSIONS[version]
+    folder, (width, heights, font) = OUTPUT / version / "figures", VERSIONS[version]
     plt.rcdefaults()
     plt.rcParams.update({**font, "font.size": 8, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": "#bbbbbb",
                          "axes.grid": True, "grid.color": "#ececec", "axes.axisbelow": True, "axes.titlesize": 9,
@@ -306,7 +306,7 @@ def figures(networks, states, version):
         ax.set(title=DATASETS[name], xlim=(1, 620), ylim=(0, None))
     for ax in axes[1]:
         ax.set_xlabel("Network evaluations")
-    fig.supylabel("SOPs saved on validation (%), median", fontsize=8)
+    fig.supylabel("SOPs saved on calibration data (%), median", fontsize=8)
     handles = [Line2D([], [], color=c, linestyle=d, linewidth=1.8, label=label[m]) for m, (c, d, _) in looks.items()]
     fig.legend(handles=handles, loc="outside lower center", ncol=5, frameon=False)
     fig.savefig(folder / "evaluations.pdf", metadata={"CreationDate": None})
@@ -339,7 +339,7 @@ def figures(networks, states, version):
             ax.plot(x, y, color=color, linestyle=dash, marker=marker, linewidth=1.6, markersize=6, markeredgecolor="white")
             if method == "afdc":
                 for (points, _), a, b in zip(floors, x, y):
-                    ax.annotate(f"{points:g}", (a, b), xytext=(5, -9) if points > 0.5 else label_place, textcoords="offset points", color="#444444")
+                    ax.annotate(f"{points:g}", (a, b), xytext=(5, -9) if points > 0.5 else (-17, 3), textcoords="offset points", color="#444444")
         ax.set(title=DATASETS[name], xlabel="SOPs saved on test (%)")
     axes[0].set_ylabel("Accuracy lost on test (points)")
     handles = [Line2D([], [], color=looks[m][0], linestyle=looks[m][1], marker=looks[m][2], label=label[m])

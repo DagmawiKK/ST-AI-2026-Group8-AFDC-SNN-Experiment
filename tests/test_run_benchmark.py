@@ -17,7 +17,7 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from afdc_optimizer import AFDCConfig
 from snn_eval import Benchmark, digest_tensors
-from run_benchmark import ARMS, Ledger, _check_saved_tries, _keep_floor, run_arm, run_part, run_suite, searches_at_once
+from run_benchmark import ARMS, Ledger, _check_saved_tries, _keep_floor, main, run_arm, run_part, run_suite, searches_at_once
 from study_plan import DETERMINISTIC, RIVALS, Part
 from torch_conv import HardSpike, lif_sequence
 
@@ -42,7 +42,7 @@ def toy():
     x = torch.tensor([.3, .17]).expand(8, 10, 2).clone()
     y = torch.zeros(8, dtype=torch.long)
     return Benchmark("toy", _ToySNN(), np.ones(1), np.array([0.8]), (x, y),
-                     (x[:4], y[:4]), (x[4:], y[4:]), 2, 2)
+                     (x[:4], y[:4]), (x[4:], y[4:]), 2, 2, validation_acc=1.0)
 
 
 def open_toy(name, data_dir, folder, network, device, pilot=False):
@@ -152,7 +152,7 @@ class TestPhase2Run(unittest.TestCase):
 
     def test_the_standard_methods_can_run_first_and_afdc_later(self):
         with tempfile.TemporaryDirectory() as tmp:
-            first, _ = self.run_toy(tmp, rivals=True)
+            first, _ = self.run_toy(tmp, only=RIVALS)
             self.assertEqual({r["method"] for r in first["rows"]}, set(RIVALS))
             both, output = self.run_toy(tmp)
         self.assertIn(f"{len(RIVALS)} searches done, {len(ARMS) - len(RIVALS)} to do", output)
@@ -162,6 +162,13 @@ class TestPhase2Run(unittest.TestCase):
         with patch("run_benchmark.run_part") as run, patch("run_benchmark.print_report"), patch("run_benchmark.load_states"):
             run_suite("dvs128", None, "unused", None, networks=(2, 3))
         self.assertEqual([call.args[0].label for call in run.call_args_list], ["net2", "net3"])
+
+    def test_the_calibration_run_is_afdc_and_pso_on_every_network(self):
+        with patch("sys.argv", ["run_benchmark.py", "nmnist", "--calibration"]), patch("run_benchmark.run_part") as run, \
+                patch("run_benchmark.print_report"), patch("run_benchmark.load_states"):
+            main()
+        self.assertEqual([(c.args[0].label, c.kwargs["only"]) for c in run.call_args_list],
+                         [(label, ("afdc", "pso")) for label in ("", "net2", "net3")])
 
     def test_a_network_below_the_target_gets_no_search(self):
         output, part = io.StringIO(), Part(("pso",), label="net2", network=2)
