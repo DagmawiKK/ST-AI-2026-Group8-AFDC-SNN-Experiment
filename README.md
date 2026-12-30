@@ -55,7 +55,16 @@ Measuring every setting on all validation examples and as many training examples
 | BO | 22.7 | 2.34 | 19.8 | 1.05 |
 | CMA-ES | 23.0 | 2.51 | 19.9 | 1.23 |
 
-AFDC has the lowest median number of evaluations on all twelve networks in this run as well. All results are in [`results/with_training_examples/`](results/with_training_examples/), with a [report](results/with_training_examples/report.md) of their own. The code of this run is on the branch `second-run-code`.
+AFDC has the lowest median number of evaluations on all twelve networks in this run as well. All results are in [`results/with_training_examples/`](results/with_training_examples/), with a [report](results/with_training_examples/report.md) of their own.
+
+The code of this run is commit [`c3336a8`](../../tree/c3336a8eda88a62f7e7d1d4218a47076c0352e18) in the history of this repository. To repeat the run, check it out next to this folder, give it the trained networks and start it:
+
+```bash
+git worktree add ../second-run c3336a8
+cp results/with_training_examples/networks/*.pt ../second-run/results/study/networks/
+rm ../second-run/results/study/*_results.json
+cd ../second-run && bash run_server.sh
+```
 
 ## Repository
 
