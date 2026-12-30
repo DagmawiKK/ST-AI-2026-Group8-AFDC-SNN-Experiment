@@ -1,8 +1,11 @@
 # Post-Training Calibration of Spiking Neural Networks via Feasibility-Constrained Evolutionary Search of Layer-Wise Thresholds and Leak
 
-Code, trained networks and results of the paper, which is here in two layouts with the same text: [IEEE Access](docs/AFDC_Paper_IEEEAccess.pdf) ([Overleaf package](docs/AFDC_Paper_IEEEAccess_Overleaf.zip)) and [Springer Nature](docs/AFDC_Paper_Springer.pdf) ([Overleaf package](docs/AFDC_Paper_Springer_Overleaf.zip)).
+This repository contains the code, trained networks and results for the paper.
 
-Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
+- **IEEE Access (current manuscript):** [PDF](docs/AFDC_Paper_IEEEAccess.pdf) · [Overleaf package](docs/AFDC_Paper_IEEEAccess_Overleaf.zip)
+- **Springer Nature (backup):** [PDF](docs/AFDC_Paper_Springer.pdf) · [Overleaf package](docs/AFDC_Paper_Springer_Overleaf.zip). This version does not include the latest IEEE Access revisions.
+
+Adaptive Feasibility-Driven Calibration (AFDC) tunes the firing threshold ($\vartheta_\ell$) and the membrane leak ($\beta_\ell$) of every layer of a trained spiking neural network. The weights stay frozen and no gradient is needed. In the primary study, AFDC looks for the setting with the fewest synaptic operations (SOPs) that loses at most one percentage point of validation accuracy and keeps the firing rate of every layer between 2% and 35%.
 
 ## Method
 
@@ -15,7 +18,7 @@ followed by layer-paired crossover and bound repair. Before anything is run, the
 - **correct answers**, from two forecasts: one from the class votes of every validation example, one from the number of correct answers at the 40 nearest settings. Both are corrected by their mean error over the last 20 comparisons and weighted by how exact they were;
 - **SOPs and firing rates** of every layer, as linear functions on a log scale.
 
-Only the child with the largest *forecast saving × probability to hold the accuracy floor* is run on the network. A wrong forecast can waste an evaluation, but the returned setting always keeps the accuracy floor and the firing band on the validation split, because only measured values decide that. The method is one file, [`src/foresight.py`](src/foresight.py).
+Only the child with the largest *forecast saving × probability to hold the accuracy floor* is run on the network. A wrong forecast can waste an evaluation, but only measured values determine whether a setting meets the accuracy floor and firing-rate limits on the calibration set. The method is one file, [`src/foresight.py`](src/foresight.py).
 
 ## Results
 
@@ -45,7 +48,9 @@ All methods, ablations and tests are in [`results/study/report.md`](results/stud
 
 ## Reducing the accuracy loss
 
-Measuring every setting on all validation examples and as many training examples cuts the mean loss on test data in half (Section 5.6 of the paper, V-F in the IEEE layout). This second run was made after the results above were known. It has 1,764 searches on twelve networks: the ten networks above other than network 2 of DVS128 Gesture, and two further networks of DVS128 Gesture (training seeds 1211 and 1212). Means over the twelve networks, searches 0 to 9, on test data:
+After seeing the primary test results, we compared validation-only calibration with calibration on all validation examples plus an equal number of training examples (IEEE Access, Section V-F, Table 15). All methods used the same training sample. The accuracy and firing-rate limits applied to the pooled set, not to each subset separately. The weights stayed frozen and no test examples entered the search.
+
+Both conditions used the same twelve checkpoints: ten from the primary study (all except DVS128 Gesture network 2) and two new DVS128 Gesture checkpoints (training seeds 1211 and 1212). Each condition contributed 600 searches: five methods × twelve checkpoints × ten search seeds (0–9). We averaged test results over seeds for each checkpoint, then over checkpoints.
 
 | Method | SOPs saved (%), validation only | Accuracy lost (points) | SOPs saved (%), with training examples | Accuracy lost (points) |
 |---|---:|---:|---:|---:|
@@ -55,15 +60,21 @@ Measuring every setting on all validation examples and as many training examples
 | BO | 22.7 | 2.34 | 19.8 | 1.05 |
 | CMA-ES | 23.0 | 2.51 | 19.9 | 1.23 |
 
-AFDC has the lowest median number of evaluations on all twelve networks in this run as well. All results are in [`results/with_training_examples/`](results/with_training_examples/), with a [report](results/with_training_examples/report.md) of their own.
+Adding training examples reduced AFDC's mean test accuracy loss from **3.30 to 1.54 percentage points**, but internal SOP savings fell from **25.0% to 22.0%**. Among the five methods shown, AFDC needed the fewest median evaluations to reach the target on each network. Each full evaluation processed twice as many examples.
 
-The code of this run is commit [`c3336a8`](../../tree/c3336a8eda88a62f7e7d1d4218a47076c0352e18) in the history of this repository. To repeat the run, check it out next to this folder, give it the trained networks and start it:
+The [follow-up archive](results/with_training_examples/) contains **1,764 of 1,904 planned pooled searches**. The [report](results/with_training_examples/report.md) lists seven unfinished methods on each new DVS128 Gesture checkpoint (140 searches). None is part of the five-method comparison above. The [124 additional validation-only searches](results/with_training_examples/validation_only/) cover the two new checkpoints; the other ten controls come from the [primary archive](results/study/).
+
+To rebuild the table from saved results, see [Reproduce](#reproduce). The [archived runner](https://github.com/DagmawiKK/ST-AI-2026-Group8-AFDC-SNN-Experiment/tree/c3336a8eda88a62f7e7d1d4218a47076c0352e18) schedules the full pooled plan, not the separate validation-only controls. Check each row's `code` field for its source fingerprint: the pooled N-MNIST network 1 file contains two distinct fingerprints.
+
+To start a **new pooled run**, use a fresh worktree and set aside its primary results first:
 
 ```bash
-git worktree add ../second-run c3336a8
-cp results/with_training_examples/networks/*.pt ../second-run/results/study/networks/
-rm ../second-run/results/study/*_results.json
-cd ../second-run && bash run_server.sh
+git worktree add --detach ../second-run c3336a8 &&
+  cp results/with_training_examples/networks/*.pt ../second-run/results/study/networks/ &&
+  cd ../second-run &&
+  mkdir results/archived-study &&
+  mv results/study/*_results.json results/archived-study/ &&
+  bash run_server.sh
 ```
 
 ## Repository
@@ -84,7 +95,7 @@ cd ../second-run && bash run_server.sh
 | `results/study/*_results.json` | Every search: settings found, accuracy, SOPs, saving after every evaluation |
 | `results/study/networks/` | The trained networks; the number is the training seed |
 | `results/with_training_examples/` | The second run in the same format. Here `dvs128_net2` and `dvs128_net3` are the networks with training seeds 1211 and 1212; `validation_only/` holds their searches on validation examples only, `networks/` the two networks |
-| `docs/` | The paper in both layouts, Overleaf packages with the LaTeX sources, and the early drafts of Sections 3 and 4 |
+| `docs/` | Current IEEE Access paper, Springer backup, their Overleaf packages and early drafts of Sections 3 and 4 |
 | `src/make_tables.py` | Writes every results table and figure of the paper from `results/` to `output/` |
 | `tests/` | Unit tests |
 
@@ -92,7 +103,9 @@ The results files are named `<dataset>_<part>_results.json`: no part for the mai
 
 ## Reproduce
 
-Use the saved results in `results/study/` to regenerate the tables and figures without retraining or repeating the searches (Python 3.10 or newer). The last command runs the unit tests.
+Run the commands below from the repository root on the current revision, not in the archived runner's worktree (Python 3.10 or newer). No training or new searches are needed. The last command runs the unit tests.
+
+Keep both `results/study/` and `results/with_training_examples/`, including its `validation_only/` subdirectory. For Table 15, `src/make_tables.py` matches checkpoints by dataset and training seed, not file suffix. The follow-up path stays fixed even if you specify a different primary results directory.
 
 ```bash
 python3 -m venv .venv
