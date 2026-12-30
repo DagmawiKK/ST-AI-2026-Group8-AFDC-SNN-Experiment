@@ -64,7 +64,7 @@ Adding training examples reduced AFDC's mean test accuracy loss from **3.30 to 1
 
 The [follow-up archive](results/with_training_examples/) contains **1,764 of 1,904 planned pooled searches**. The [report](results/with_training_examples/report.md) lists seven unfinished methods on each new DVS128 Gesture checkpoint (140 searches). None is part of the five-method comparison above. The [124 additional validation-only searches](results/with_training_examples/validation_only/) cover the two new checkpoints; the other ten controls come from the [primary archive](results/study/).
 
-To rebuild the table from saved results, see [Reproduce](#reproduce). The [archived runner](https://github.com/DagmawiKK/ST-AI-2026-Group8-AFDC-SNN-Experiment/tree/c3336a8eda88a62f7e7d1d4218a47076c0352e18) schedules the full pooled plan, not the separate validation-only controls. Check each row's `code` field for its source fingerprint: the pooled N-MNIST network 1 file contains two distinct fingerprints.
+To rebuild the table from saved results, see [Reproduce](#reproduce). The [archived runner](https://github.com/fevenissayas/ST-AI-2026-Group8-AFDC-SNN-Experiment/tree/c3336a8eda88a62f7e7d1d4218a47076c0352e18) schedules the full pooled plan, not the separate validation-only controls. Check each row's `code` field for its source fingerprint: the pooled N-MNIST network 1 file contains two distinct fingerprints.
 
 To start a **new pooled run**, use a fresh worktree and set aside its primary results first:
 
